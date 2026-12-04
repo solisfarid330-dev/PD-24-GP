@@ -171,7 +171,6 @@ class MainActivity : Activity() {
                 }
                 text = (index + 1).toString().padStart(2, '0') + if (index < 8) " M" else " D"
                 setOnClickListener {
-                    selectedPad = index
                     when (armedControl) {
                         "PATTERN" -> {
                             currentPattern = index; nativeSetPattern(currentPattern); armedControl = null
@@ -179,11 +178,13 @@ class MainActivity : Activity() {
                             sampleStatus.text = "PATTERN ${currentPattern + 1} • 16 STEPS"
                         }
                         "SOUND" -> {
+                            selectedPad = index
                             armedControl = null
                             padStatus.text = "SOUND SELECTED: PAD ${index + 1}"
                             sampleStatus.text = if (loadedPads[index]) "READY TO PLAY" else "EMPTY PAD"
                         }
                         "RECORD" -> {
+                            selectedPad = index
                             armedControl = null
                             padStatus.text = "RECORD TARGET: PAD ${index + 1}"
                             refreshControlState()
@@ -197,6 +198,7 @@ class MainActivity : Activity() {
                                 padStatus.text = "PATTERN ${currentPattern + 1} • SOUND ${selectedPad + 1} • STEP ${index + 1}"
                                 sampleStatus.text = if (enabled) "STEP ${index + 1} ENABLED" else "STEP ${index + 1} CLEARED"
                             } else {
+                                selectedPad = index
                                 padStatus.text = "PLAYING PAD: ${index + 1}"
                                 if (loadedPads[index]) {
                                     nativeTriggerPad(index); sampleStatus.text = "PLAYING PAD ${index + 1}"
