@@ -459,19 +459,36 @@ class MainActivity : Activity() {
                     try {
                         val pcm = ShortArray(samples.size) { (samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
                         val minimum = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-                        require(minimum > 0) { "Audio output is unavailable" }
+                        require(minimum > 0) { "Audio output is unavailable (buffer query failed: $minimum)" }
+                        // Stream the preview in chunks. A large MODE_STATIC allocation can fail
+                        // on some Android audio implementations even when normal output works.
                         track = AudioTrack.Builder()
                             .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
                                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
                             .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                            .setBufferSizeInBytes(maxOf(minimum, pcm.size * 2))
-                            .setTransferMode(AudioTrack.MODE_STATIC).build()
-                        require(track.state == AudioTrack.STATE_INITIALIZED) { "Could not initialize sample preview" }
-                        val written = track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
-                        require(written == pcm.size) { "Could not load the complete sample for preview" }
+                            .setBufferSizeInBytes(maxOf(minimum, 8192))
+                            .setTransferMode(AudioTrack.MODE_STREAM).build()
+                        require(track.state == AudioTrack.STATE_INITIALIZED) {
+                            "Could not initialize sample preview (AudioTrack state: ${track.state})"
+                        }
                         track.play()
-                        while (track.playbackHeadPosition < pcm.size && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        var offset = 0
+                        var zeroWrites = 0
+                        while (offset < pcm.size) {
+                            val written = track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
+                            if (written < 0) throw IllegalStateException("Preview audio write failed: $written")
+                            if (written == 0) {
+                                zeroWrites++
+                                if (zeroWrites > 50) throw IllegalStateException("Preview audio output stalled")
+                                Thread.sleep(10)
+                            } else {
+                                offset += written
+                                zeroWrites = 0
+                            }
+                        }
+                        val deadline = System.currentTimeMillis() + 4000
+                        while (track.playbackHeadPosition < pcm.size && System.currentTimeMillis() < deadline) {
                             Thread.sleep(20)
                         }
                         runOnUiThread { sampleStatus.text = "MIC SAMPLE PREVIEW COMPLETE" }
