@@ -24,7 +24,7 @@ When WRITE is enabled, an effect action is intended to be stored in the active p
 | 12 | Scratch fast |
 | 13 | 6/8 quantise |
 | 14 | Retrigger pattern |
-| 15 | Reverse |
+| 15 | Reverse (implemented: reverses the next triggered pad voice) |
 | 16 | No effect |
 
 Names and numbering follow the PO-33 guide. Exact DSP behavior and timing are not fully specified by the public guide; avoid claiming bit-for-bit hardware emulation.
@@ -41,7 +41,7 @@ Names and numbering follow the PO-33 guide. Exact DSP behavior and timing are no
 
 ## Delivery stages
 
-1. **Framework and routing:** effect IDs, selection/trigger command path, fixed-memory DSP interface, FX pad interaction, and clear/no-effect behavior. No unimplemented effect should appear to work.
+1. **Framework and routing:** effect IDs, selection/trigger command path, fixed-memory DSP interface, FX pad interaction, and clear/no-effect behavior. No unimplemented effect should appear to work. **Complete:** key 16 maps to native dry state (0); key 15 reverses the next triggered sample voice, including sequencer-triggered voices.
 2. **First DSP group:** implement and phone-test a small group with well-defined behavior before expanding. Validate live pad playback, sequencer playback, rapid retriggers, and audio continuity.
 3. **Pattern integration:** store effect events per pattern/step when WRITE is active; replay them at the correct sample-clocked step. Copying a pattern must eventually include effect events.
 4. **Remaining effects:** implement in small groups, preserving the 16-key mapping and testing each group on-device.
