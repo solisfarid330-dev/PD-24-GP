@@ -21,6 +21,7 @@ import android.widget.Button
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ScrollView
 import android.widget.Toast
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -128,6 +129,11 @@ class MainActivity : Activity() {
         }
         root.addView(sampleStatus)
 
+        clearButton = Button(this).apply {
+            text = "CLEAR SELECTED PAD"; isAllCaps = false
+            setOnClickListener { confirmClearSelectedPad() }
+        }
+        root.addView(clearButton)
         importButton = Button(this).apply {
             text = "IMPORT AUDIO FILE"; isAllCaps = false
             setOnClickListener { chooseAudioFile() }
@@ -138,11 +144,6 @@ class MainActivity : Activity() {
             setOnClickListener { beginMicrophoneSampling() }
         }
         root.addView(micButton)
-        clearButton = Button(this).apply {
-            text = "CLEAR SELECTED PAD"; isAllCaps = false
-            setOnClickListener { confirmClearSelectedPad() }
-        }
-        root.addView(clearButton)
 
         audioStatus = TextView(this).apply {
             text = "AUDIO: CHECKING…"; textSize = 11f; setTextColor(Color.LTGRAY)
@@ -163,7 +164,11 @@ class MainActivity : Activity() {
         audioControls.addView(stopAudioButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             .apply { leftMargin = dp(6) })
         root.addView(audioControls)
-        setContentView(root)
+        val scrollView = ScrollView(this).apply {
+            isFillViewport = true
+            addView(root)
+        }
+        setContentView(scrollView)
 
         loadStarterBank()
         val started = nativeStart()
@@ -454,25 +459,37 @@ class MainActivity : Activity() {
                 dialog.dismiss()
             }
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                sampleStatus.text = "PREVIEWING MIC SAMPLE…"
                 decoderExecutor.execute {
-                    val minimum = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-                    val track = AudioTrack.Builder()
-                        .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                        .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                        .setBufferSizeInBytes(maxOf(minimum, samples.size * 2)).setTransferMode(AudioTrack.MODE_STREAM).build()
+                    var track: AudioTrack? = null
                     try {
                         val pcm = ShortArray(samples.size) { (samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
+                        val minimum = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                        require(minimum > 0) { "Audio output is unavailable" }
+                        track = AudioTrack.Builder()
+                            .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                            .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                            .setBufferSizeInBytes(maxOf(minimum, pcm.size * 2))
+                            .setTransferMode(AudioTrack.MODE_STATIC).build()
+                        require(track.state == AudioTrack.STATE_INITIALIZED) { "Could not initialize sample preview" }
+                        val written = track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+                        require(written == pcm.size) { "Could not load the complete sample for preview" }
                         track.play()
-                        var offset = 0
-                        while (offset < pcm.size) {
-                            val written = track.write(pcm, offset, pcm.size - offset)
-                            if (written < 0) throw IllegalStateException("Sample preview failed")
-                            if (written == 0) continue
-                            offset += written
+                        while (track.playbackHeadPosition < pcm.size && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                            Thread.sleep(20)
                         }
-                    } finally { track.stop(); track.release() }
+                        runOnUiThread { sampleStatus.text = "MIC SAMPLE PREVIEW COMPLETE" }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            sampleStatus.text = "SAMPLE PREVIEW FAILED"
+                            Toast.makeText(this, error.message ?: "Could not preview sample", Toast.LENGTH_LONG).show()
+                        }
+                    } finally {
+                        try { if (track?.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop() } catch (_: Exception) {}
+                        track?.release()
+                    }
                 }
             }
         }
