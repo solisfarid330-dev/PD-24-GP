@@ -45,6 +45,9 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeIsRunning(): Boolean
         @JvmStatic external fun nativeSampleRate(): Int
         @JvmStatic external fun nativeFramesPerBurst(): Int
+        @JvmStatic external fun nativeSetStep(pattern: Int, track: Int, step: Int, enabled: Boolean)
+        @JvmStatic external fun nativeSetTempo(bpm: Int)
+        @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
     }
 
     private lateinit var audioStatus: TextView
@@ -60,6 +63,13 @@ class MainActivity : Activity() {
     private var armedControl: String? = null
     private lateinit var soundControlButton: Button
     private lateinit var recordControlButton: Button
+    private lateinit var patternControlButton: Button
+    private lateinit var writeControlButton: Button
+    private lateinit var playControlButton: Button
+    private var currentPattern = 0
+    private var sequencerEditMode = false
+    private var sequencerPlaying = false
+    private val patternSteps = Array(16) { Array(16) { BooleanArray(16) } }
     private val decoderExecutor = Executors.newSingleThreadExecutor()
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -121,6 +131,31 @@ class MainActivity : Activity() {
         functionControls.addView(recordControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { leftMargin = dp(3) })
         root.addView(functionControls)
 
+        val sequencerControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        fun sequencerButton(label: String, action: () -> Unit): Button = Button(this).apply {
+            text = label; textSize = 10f; isAllCaps = false; minHeight = 0; minimumHeight = 0; minWidth = 0
+            setPadding(dp(2), dp(2), dp(2), dp(2)); setOnClickListener { action() }
+        }
+        patternControlButton = sequencerButton("PATTERN") {
+            armedControl = if (armedControl == "PATTERN") null else "PATTERN"
+            refreshControlState()
+        }
+        writeControlButton = sequencerButton("WRITE") {
+            sequencerEditMode = !sequencerEditMode; armedControl = null
+            refreshControlState(); refreshPadVisuals()
+            padStatus.text = if (sequencerEditMode) "EDIT PATTERN ${currentPattern + 1} • SOUND ${selectedPad + 1}" else "SELECTED SOUND: PAD ${selectedPad + 1}"
+        }
+        playControlButton = sequencerButton("PLAY") {
+            sequencerPlaying = !sequencerPlaying
+            nativeSetTempo(120); nativeSetSequencerPlaying(sequencerPlaying)
+            refreshControlState()
+            sampleStatus.text = if (sequencerPlaying) "PATTERN ${currentPattern + 1} PLAYING • 120 BPM" else "SEQUENCER STOPPED"
+        }
+        sequencerControls.addView(patternControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { rightMargin = dp(2) })
+        sequencerControls.addView(writeControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+        sequencerControls.addView(playControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2) })
+        root.addView(sequencerControls)
+
         val padGrid = GridLayout(this).apply { columnCount = 4; rowCount = 4; useDefaultMargins = false }
         for (index in 0 until 16) {
             val pad = Button(this).apply {
@@ -137,6 +172,11 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     selectedPad = index
                     when (armedControl) {
+                        "PATTERN" -> {
+                            currentPattern = index; armedControl = null
+                            padStatus.text = "PATTERN SELECTED: ${currentPattern + 1}"
+                            sampleStatus.text = "PATTERN ${currentPattern + 1} • 16 STEPS"
+                        }
                         "SOUND" -> {
                             armedControl = null
                             padStatus.text = "SOUND SELECTED: PAD ${index + 1}"
@@ -149,12 +189,17 @@ class MainActivity : Activity() {
                             beginMicrophoneSampling()
                         }
                         else -> {
-                            padStatus.text = "PLAYING PAD: ${index + 1}"
-                            if (loadedPads[index]) {
-                                nativeTriggerPad(index)
-                                sampleStatus.text = "PLAYING PAD ${index + 1}"
+                            if (sequencerEditMode) {
+                                val enabled = !patternSteps[currentPattern][selectedPad][index]
+                                patternSteps[currentPattern][selectedPad][index] = enabled
+                                nativeSetStep(currentPattern, selectedPad, index, enabled)
+                                padStatus.text = "PATTERN ${currentPattern + 1} • SOUND ${selectedPad + 1} • STEP ${index + 1}"
+                                sampleStatus.text = if (enabled) "STEP ${index + 1} ENABLED" else "STEP ${index + 1} CLEARED"
                             } else {
-                                sampleStatus.text = "EMPTY PAD"
+                                padStatus.text = "PLAYING PAD: ${index + 1}"
+                                if (loadedPads[index]) {
+                                    nativeTriggerPad(index); sampleStatus.text = "PLAYING PAD ${index + 1}"
+                                } else sampleStatus.text = "EMPTY PAD"
                             }
                         }
                     }
@@ -381,12 +426,13 @@ class MainActivity : Activity() {
     private fun refreshPadVisuals() {
         for (index in 0 until 16) {
             padButtons[index]?.apply {
-                text = (index + 1).toString().padStart(2, '0') +
-                    if (index < 8) " M" else " D"
-                setBackgroundColor(
-                    if (index == selectedPad) Color.rgb(82, 82, 82)
-                    else Color.rgb(48, 48, 48)
-                )
+                if (sequencerEditMode) {
+                    text = (index + 1).toString().padStart(2, '0')
+                    setBackgroundColor(if (patternSteps[currentPattern][selectedPad][index]) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+                } else {
+                    text = (index + 1).toString().padStart(2, '0') + if (index < 8) " M" else " D"
+                    setBackgroundColor(if (index == selectedPad) Color.rgb(82, 82, 82) else Color.rgb(48, 48, 48))
+                }
             }
         }
     }
@@ -398,8 +444,13 @@ class MainActivity : Activity() {
         recordControlButton.setBackgroundColor(
             if (armedControl == "RECORD") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48)
         )
+        patternControlButton.setBackgroundColor(if (armedControl == "PATTERN") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        writeControlButton.setBackgroundColor(if (sequencerEditMode) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        playControlButton.text = if (sequencerPlaying) "STOP" else "PLAY"
+        playControlButton.setBackgroundColor(if (sequencerPlaying) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
         if (armedControl == "SOUND") sampleStatus.text = "SOUND SELECT: TAP A PAD"
         if (armedControl == "RECORD") sampleStatus.text = "RECORD: TAP A PAD TO SAMPLE"
+        if (armedControl == "PATTERN") sampleStatus.text = "PATTERN SELECT: TAP A PAD (01–16)"
     }
 
     private fun updateSampleCount() {
