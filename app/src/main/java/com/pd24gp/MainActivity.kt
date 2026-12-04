@@ -488,7 +488,16 @@ class MainActivity : Activity() {
             padButtons[index]?.apply {
                 if (sequencerEditMode) {
                     text = (index + 1).toString().padStart(2, '0')
-                    setBackgroundColor(if (patternSteps[currentPattern][selectedPad][index]) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+                    val isActiveStep = patternSteps[currentPattern][selectedPad][index]
+                    val isPlayhead = sequencerPlaying && nativeGetCurrentStep() == index
+                    setBackgroundColor(
+                        when {
+                            isPlayhead && isActiveStep -> Color.rgb(210, 210, 210)
+                            isPlayhead -> Color.rgb(95, 125, 145)
+                            isActiveStep -> Color.rgb(115, 115, 115)
+                            else -> Color.rgb(48, 48, 48)
+                        }
+                    )
                 } else {
                     text = (index + 1).toString().padStart(2, '0') + if (index < 8) " M" else " D"
                     setBackgroundColor(if (index == selectedPad) Color.rgb(82, 82, 82) else Color.rgb(48, 48, 48))
