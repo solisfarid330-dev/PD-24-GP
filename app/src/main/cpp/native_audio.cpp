@@ -47,6 +47,7 @@ std::array<PadParameters, kPadCount> gPadParameters{};
 struct Voice {
     int pad = -1;
     double position = 0.0;
+    double startPosition = 0.0;
     double endPosition = 0.0;
     uint64_t age = 0;
     bool active = false;
@@ -151,8 +152,9 @@ public:
                 const double releaseFrames = std::max(1.0, sample.sampleRate * 0.025);
                 const double remainingFrames = voice.endPosition - voice.position;
                 double envelope = 1.0;
-                if (voice.position < attackFrames) {
-                    const double x = std::clamp(voice.position / attackFrames, 0.0, 1.0);
+                const double elapsedFrames = voice.position - voice.startPosition;
+                if (elapsedFrames < attackFrames) {
+                    const double x = std::clamp(elapsedFrames / attackFrames, 0.0, 1.0);
                     envelope *= x * x * (3.0 - 2.0 * x);
                 }
                 if (remainingFrames < releaseFrames) {
@@ -220,6 +222,7 @@ private:
         const double start = std::clamp(static_cast<double>(trim.trimStart.load(std::memory_order_relaxed)), 0.0, 0.99);
         const double lengthFraction = std::clamp(static_cast<double>(trim.trimLength.load(std::memory_order_relaxed)), 0.01, 1.0);
         selected->position = start * sampleLength;
+        selected->startPosition = selected->position;
         selected->endPosition = std::min(sampleLength, selected->position + lengthFraction * sampleLength);
         selected->filterIc1 = 0.0f;
         selected->filterIc2 = 0.0f;
