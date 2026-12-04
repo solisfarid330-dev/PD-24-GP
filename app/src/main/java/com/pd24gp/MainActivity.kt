@@ -47,6 +47,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeStart(): Boolean
         @JvmStatic external fun nativeStop()
         @JvmStatic external fun nativeTriggerPad(pad: Int)
+        @JvmStatic external fun nativeTriggerSlice(pad: Int, sliceIndex: Int, sliceCount: Int)
         @JvmStatic external fun nativeSetPadTone(pad: Int, pitchSemitones: Float, volume: Float)
         @JvmStatic external fun nativeSetPadFilter(pad: Int, cutoffHz: Float, resonanceQ: Float)
         @JvmStatic external fun nativeSetPadTrim(pad: Int, startFraction: Float, lengthFraction: Float)
@@ -91,6 +92,9 @@ class MainActivity : Activity() {
     private var armedControl: String? = null
     private lateinit var soundControlButton: Button
     private lateinit var recordControlButton: Button
+    private lateinit var sliceControlButton: Button
+    private var sliceMode = false
+    private var lastTriggeredSlice = -1
     private lateinit var patternControlButton: Button
     private lateinit var writeControlButton: Button
     private lateinit var playControlButton: Button
@@ -159,12 +163,37 @@ class MainActivity : Activity() {
             text = "REC"; textSize = 11f; isAllCaps = false
             minHeight = 0; minimumHeight = 0; setPadding(dp(4), dp(2), dp(4), dp(2))
             setOnClickListener {
+                sliceMode = false
                 armedControl = if (armedControl == "RECORD") null else "RECORD"
-                refreshControlState()
+                refreshControlState(); refreshPadVisuals()
             }
         }
-        functionControls.addView(soundControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(3) })
-        functionControls.addView(recordControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { leftMargin = dp(3) })
+        sliceControlButton = Button(this).apply {
+            text = "SLICE"; textSize = 11f; isAllCaps = false
+            minHeight = 0; minimumHeight = 0; setPadding(dp(4), dp(2), dp(4), dp(2))
+            setOnClickListener {
+                if (sliceMode) {
+                    sliceMode = false
+                    lastTriggeredSlice = -1
+                    sampleStatus.text = "SLICE MODE OFF"
+                } else if (selectedPad < 8) {
+                    Toast.makeText(this@MainActivity, "Select a drum pad (09–16) first", Toast.LENGTH_SHORT).show()
+                } else if (!loadedPads[selectedPad]) {
+                    Toast.makeText(this@MainActivity, "Load a sample into this drum pad first", Toast.LENGTH_SHORT).show()
+                } else {
+                    sliceMode = true
+                    lastTriggeredSlice = -1
+                    armedControl = null
+                    sequencerEditMode = false
+                    padStatus.text = "SLICE MODE: SOUND ${selectedPad + 1}"
+                    sampleStatus.text = "16 SLICES READY • TAP A PAD TO PLAY"
+                }
+                refreshControlState(); refreshPadVisuals()
+            }
+        }
+        functionControls.addView(soundControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(2) })
+        functionControls.addView(recordControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+        functionControls.addView(sliceControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { leftMargin = dp(2) })
         root.addView(functionControls)
 
         val sequencerControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -177,7 +206,7 @@ class MainActivity : Activity() {
             refreshControlState()
         }
         writeControlButton = sequencerButton("WRITE") {
-            sequencerEditMode = !sequencerEditMode; armedControl = null
+            sequencerEditMode = !sequencerEditMode; armedControl = null; sliceMode = false
             refreshControlState(); refreshPadVisuals()
             padStatus.text = if (sequencerEditMode) "EDIT PATTERN ${currentPattern + 1} • SOUND ${selectedPad + 1}" else "SELECTED SOUND: PAD ${selectedPad + 1}"
         }
@@ -245,19 +274,33 @@ class MainActivity : Activity() {
                         }
                         "SOUND" -> {
                             selectedPad = index
+                            sliceMode = false
+                            lastTriggeredSlice = -1
                             armedControl = null
                             padStatus.text = "SOUND SELECTED: PAD ${index + 1}"
                             sampleStatus.text = if (loadedPads[index]) "READY TO PLAY" else "EMPTY PAD"
                         }
                         "RECORD" -> {
                             selectedPad = index
+                            sliceMode = false
+                            lastTriggeredSlice = -1
                             armedControl = null
                             padStatus.text = "RECORD TARGET: PAD ${index + 1}"
                             refreshControlState()
                             beginMicrophoneSampling()
                         }
                         else -> {
-                            if (sequencerEditMode) {
+                            if (sliceMode) {
+                                if (loadedPads[selectedPad]) {
+                                    nativeTriggerSlice(selectedPad, index, 16)
+                                    lastTriggeredSlice = index
+                                    padStatus.text = "SOUND ${selectedPad + 1} • SLICE ${index + 1} / 16"
+                                    sampleStatus.text = "PLAYING SLICE ${index + 1}"
+                                } else {
+                                    sliceMode = false
+                                    sampleStatus.text = "DRUM SAMPLE IS EMPTY"
+                                }
+                            } else if (sequencerEditMode) {
                                 val enabled = !patternSteps[currentPattern][selectedPad][index]
                                 patternSteps[currentPattern][selectedPad][index] = enabled
                                 nativeSetStep(currentPattern, selectedPad, index, enabled)
@@ -690,7 +733,10 @@ class MainActivity : Activity() {
     private fun refreshPadVisuals() {
         for (index in 0 until 16) {
             padButtons[index]?.apply {
-                if (sequencerEditMode) {
+                if (sliceMode) {
+                    text = "SL " + (index + 1).toString().padStart(2, '0')
+                    setBackgroundColor(if (index == lastTriggeredSlice) Color.rgb(105, 125, 140) else Color.rgb(48, 48, 48))
+                } else if (sequencerEditMode) {
                     text = (index + 1).toString().padStart(2, '0')
                     val isActiveStep = patternSteps[currentPattern][selectedPad][index]
                     val isPlayhead = sequencerPlaying && nativeGetCurrentStep() == index
@@ -759,6 +805,10 @@ class MainActivity : Activity() {
         recordControlButton.setBackgroundColor(
             if (armedControl == "RECORD") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48)
         )
+        sliceControlButton.text = if (sliceMode) "EXIT SLICE" else "SLICE"
+        sliceControlButton.setBackgroundColor(if (sliceMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
+        sliceControlButton.isEnabled = sliceMode || selectedPad >= 8
+        sliceControlButton.alpha = if (sliceControlButton.isEnabled) 1f else 0.45f
         patternControlButton.setBackgroundColor(if (armedControl == "PATTERN") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
         copyControlButton.setBackgroundColor(if (armedControl == "COPY_PATTERN") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
         writeControlButton.setBackgroundColor(if (sequencerEditMode) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
@@ -768,6 +818,7 @@ class MainActivity : Activity() {
         if (armedControl == "RECORD") sampleStatus.text = "RECORD: TAP A PAD TO SAMPLE"
         if (armedControl == "PATTERN") sampleStatus.text = "PATTERN SELECT: TAP A PAD (01–16)"
         if (armedControl == "COPY_PATTERN") sampleStatus.text = "COPY PATTERN ${currentPattern + 1}: TAP DESTINATION PAD"
+        if (sliceMode) sampleStatus.text = "SLICE MODE • SOUND ${selectedPad + 1} • 16 SLICES"
     }
 
     private fun updateSampleCount() {
