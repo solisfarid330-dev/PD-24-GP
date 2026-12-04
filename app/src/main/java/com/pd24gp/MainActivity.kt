@@ -1,15 +1,20 @@
 package com.pd24gp
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Bundle
+import android.content.pm.PackageManager
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
@@ -18,12 +23,18 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlin.math.exp
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_AUDIO_FILE = 2401
+        private const val REQUEST_MIC_PERMISSION = 2402
+        private const val SAMPLE_RATE = 48000
+        private const val MIC_CAPTURE_SECONDS = 2
         init { System.loadLibrary("pd24_audio") }
 
         @JvmStatic external fun nativeStart(): Boolean
@@ -41,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var padStatus: TextView
     private lateinit var sampleStatus: TextView
     private lateinit var importButton: Button
+    private lateinit var micButton: Button
     private val loadedPads = BooleanArray(16)
     private var selectedPad = 0
     private val decoderExecutor = Executors.newSingleThreadExecutor()
@@ -94,7 +106,7 @@ class MainActivity : Activity() {
                         nativeTriggerPad(index)
                         sampleStatus.text = "PLAYING PAD ${index + 1}"
                     } else {
-                        sampleStatus.text = "EMPTY PAD  •  LOAD AN AUDIO FILE"
+                        sampleStatus.text = "EMPTY PAD"
                     }
                 }
             }
@@ -108,17 +120,22 @@ class MainActivity : Activity() {
         }
         root.addView(padStatus)
         sampleStatus = TextView(this).apply {
-            text = "16 EMPTY PADS  •  SELECT A PAD TO LOAD"; textSize = 11f
+            text = "STARTER BANK: 8 MELODIC  /  8 DRUM"; textSize = 11f
             setTextColor(Color.LTGRAY); typeface = Typeface.MONOSPACE
             setPadding(0, dp(5), 0, dp(4))
         }
         root.addView(sampleStatus)
 
         importButton = Button(this).apply {
-            text = "LOAD SAMPLE TO SELECTED PAD"; isAllCaps = false
+            text = "IMPORT AUDIO FILE"; isAllCaps = false
             setOnClickListener { chooseAudioFile() }
         }
         root.addView(importButton)
+        micButton = Button(this).apply {
+            text = "SAMPLE MICROPHONE TO SELECTED PAD"; isAllCaps = false
+            setOnClickListener { beginMicrophoneSampling() }
+        }
+        root.addView(micButton)
 
         audioStatus = TextView(this).apply {
             text = "AUDIO: CHECKING…"; textSize = 11f; setTextColor(Color.LTGRAY)
@@ -141,6 +158,7 @@ class MainActivity : Activity() {
         root.addView(audioControls)
         setContentView(root)
 
+        loadStarterBank()
         val started = nativeStart()
         refreshAudioStatus(!started)
         updateSampleCount()
@@ -307,7 +325,127 @@ class MainActivity : Activity() {
 
     private fun updateSampleCount() {
         val count = loadedPads.count { it }
-        sampleStatus.text = "$count / 16 PADS LOADED  •  SELECT A PAD TO ASSIGN AUDIO"
+        sampleStatus.text = "$count / 16 PADS READY  •  8 MELODIC / 8 DRUM"
+    }
+
+    // Original offline PCM buffers form the starter sample bank.
+    private fun loadStarterBank() {
+        nativeStop()
+        for (pad in 0 until 8) {
+            val frequency = 110.0 * Math.pow(2.0, pad / 2.0)
+            val data = FloatArray(SAMPLE_RATE / 2)
+            for (i in data.indices) {
+                val t = i.toDouble() / SAMPLE_RATE
+                val envelope = exp(-t * (3.0 + pad * 0.18))
+                data[i] = ((sin(2.0 * PI * frequency * t) + sin(2.0 * PI * frequency * 2.01 * t) * 0.22) * envelope * 0.72).toFloat()
+            }
+            loadedPads[pad] = nativeLoadSample(pad, data, SAMPLE_RATE)
+        }
+        for (pad in 8 until 16) {
+            val data = FloatArray(SAMPLE_RATE / 2)
+            var noise = 0.0
+            for (i in data.indices) {
+                val t = i.toDouble() / SAMPLE_RATE
+                val decay = exp(-t * (9.0 + (pad - 8) * 7.0))
+                val value = if (pad < 10) sin(2.0 * PI * maxOf(35.0, 95.0 - 130.0 * t) * t) * decay else {
+                    noise = noise * 0.3 + (Math.random() * 2.0 - 1.0) * 0.7
+                    noise * decay
+                }
+                data[i] = (value * 0.65).toFloat()
+            }
+            loadedPads[pad] = nativeLoadSample(pad, data, SAMPLE_RATE)
+        }
+    }
+
+    private fun beginMicrophoneSampling() {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQUEST_MIC_PERMISSION)
+            return
+        }
+        micButton.isEnabled = false
+        sampleStatus.text = "RECORDING ${MIC_CAPTURE_SECONDS}s FROM MICROPHONE…"
+        decoderExecutor.execute {
+            try {
+                val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                require(minimum > 0) { "Microphone is unavailable" }
+                val recorder = AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, SAMPLE_RATE * MIC_CAPTURE_SECONDS * 2))
+                val pcm = ShortArray(SAMPLE_RATE * MIC_CAPTURE_SECONDS)
+                try {
+                    require(recorder.state == AudioRecord.STATE_INITIALIZED) { "Could not initialize microphone" }
+                    recorder.startRecording()
+                    var offset = 0
+                    while (offset < pcm.size) {
+                        val count = recorder.read(pcm, offset, pcm.size - offset)
+                        if (count < 0) throw IllegalStateException("Microphone recording failed")
+                        offset += count
+                    }
+                } finally {
+                    try { recorder.stop() } catch (_: Exception) {}
+                    recorder.release()
+                }
+                val samples = FloatArray(pcm.size) { pcm[it] / 32768f }
+                runOnUiThread { micButton.isEnabled = true; showCapturedSample(samples) }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    micButton.isEnabled = true
+                    sampleStatus.text = "MICROPHONE SAMPLE FAILED"
+                    Toast.makeText(this, error.message ?: "Microphone capture failed", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun showCapturedSample(samples: FloatArray) {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("MIC SAMPLE • PAD ${selectedPad + 1}")
+            .setMessage("A 2-second recording is ready. Preview, retry, or use it to replace the selected pad.")
+            .setPositiveButton("USE SAMPLE", null)
+            .setNegativeButton("RETRY") { _, _ -> beginMicrophoneSampling() }
+            .setNeutralButton("PREVIEW", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val saveSample = {
+                    nativeStop()
+                    val loaded = nativeLoadSample(selectedPad, samples, SAMPLE_RATE)
+                    val restarted = nativeStart()
+                    loadedPads[selectedPad] = loaded
+                    sampleStatus.text = if (loaded) "MIC SAMPLE SAVED TO PAD ${selectedPad + 1}" else "SAMPLE LOAD FAILED"
+                    refreshAudioStatus(!restarted)
+                    updateSampleCount()
+                }
+                if (loadedPads[selectedPad]) {
+                    AlertDialog.Builder(this).setMessage("Replace the existing sample on pad ${selectedPad + 1}?")
+                        .setNegativeButton("CANCEL", null).setPositiveButton("REPLACE") { _, _ -> saveSample() }.show()
+                } else saveSample()
+                dialog.dismiss()
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                decoderExecutor.execute {
+                    val minimum = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                    val track = AudioTrack.Builder()
+                        .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                        .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                        .setBufferSizeInBytes(maxOf(minimum, samples.size * 2)).setTransferMode(AudioTrack.MODE_STREAM).build()
+                    try {
+                        val pcm = ShortArray(samples.size) { (samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
+                        track.play()
+                        var offset = 0
+                        while (offset < pcm.size) offset += track.write(pcm, offset, pcm.size - offset)
+                    } finally { track.stop(); track.release() }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_MIC_PERMISSION && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) beginMicrophoneSampling()
+        else if (requestCode == REQUEST_MIC_PERMISSION) Toast.makeText(this, "Microphone permission is needed to sample audio", Toast.LENGTH_LONG).show()
     }
 
     private fun refreshAudioStatus(startFailed: Boolean = false) {
