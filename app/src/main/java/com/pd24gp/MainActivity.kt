@@ -41,6 +41,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeStop()
         @JvmStatic external fun nativeTriggerPad(pad: Int)
         @JvmStatic external fun nativeLoadSample(pad: Int, samples: FloatArray, sampleRate: Int): Boolean
+        @JvmStatic external fun nativeClearSample(pad: Int): Boolean
         @JvmStatic external fun nativeIsRunning(): Boolean
         @JvmStatic external fun nativeSampleRate(): Int
         @JvmStatic external fun nativeFramesPerBurst(): Int
@@ -53,6 +54,7 @@ class MainActivity : Activity() {
     private lateinit var sampleStatus: TextView
     private lateinit var importButton: Button
     private lateinit var micButton: Button
+    private lateinit var clearButton: Button
     private val loadedPads = BooleanArray(16)
     private var selectedPad = 0
     private val decoderExecutor = Executors.newSingleThreadExecutor()
@@ -136,6 +138,11 @@ class MainActivity : Activity() {
             setOnClickListener { beginMicrophoneSampling() }
         }
         root.addView(micButton)
+        clearButton = Button(this).apply {
+            text = "CLEAR SELECTED PAD"; isAllCaps = false
+            setOnClickListener { confirmClearSelectedPad() }
+        }
+        root.addView(clearButton)
 
         audioStatus = TextView(this).apply {
             text = "AUDIO: CHECKING…"; textSize = 11f; setTextColor(Color.LTGRAY)
@@ -359,7 +366,31 @@ class MainActivity : Activity() {
 
     private fun beginMicrophoneSampling() {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQUEST_MIC_PERMISSION)
+            val preferences = getSharedPreferences("pd24_permissions", MODE_PRIVATE)
+            val previouslyRequested = preferences.getBoolean("microphone_requested", false)
+            if (shouldShowRequestPermissionRationale(android.Manifest.permission.RECORD_AUDIO)) {
+                AlertDialog.Builder(this)
+                    .setTitle("Microphone access")
+                    .setMessage("PD-24 GP uses the microphone only when you choose to sample an external sound.")
+                    .setNegativeButton("NOT NOW", null)
+                    .setPositiveButton("CONTINUE") { _, _ ->
+                        preferences.edit().putBoolean("microphone_requested", true).apply()
+                        requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQUEST_MIC_PERMISSION)
+                    }.show()
+            } else if (previouslyRequested) {
+                AlertDialog.Builder(this)
+                    .setTitle("Enable microphone access")
+                    .setMessage("Android is no longer showing the permission prompt. Enable Microphone access for PD-24 GP in App settings, then return here.")
+                    .setNegativeButton("CANCEL", null)
+                    .setPositiveButton("OPEN SETTINGS") { _, _ ->
+                        val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + packageName))
+                        startActivity(intent)
+                    }.show()
+            } else {
+                preferences.edit().putBoolean("microphone_requested", true).apply()
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQUEST_MIC_PERMISSION)
+            }
             return
         }
         micButton.isEnabled = false
@@ -378,6 +409,7 @@ class MainActivity : Activity() {
                     while (offset < pcm.size) {
                         val count = recorder.read(pcm, offset, pcm.size - offset)
                         if (count < 0) throw IllegalStateException("Microphone recording failed")
+                        if (count == 0) continue
                         offset += count
                     }
                 } finally {
@@ -434,12 +466,37 @@ class MainActivity : Activity() {
                         val pcm = ShortArray(samples.size) { (samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
                         track.play()
                         var offset = 0
-                        while (offset < pcm.size) offset += track.write(pcm, offset, pcm.size - offset)
+                        while (offset < pcm.size) {
+                            val written = track.write(pcm, offset, pcm.size - offset)
+                            if (written < 0) throw IllegalStateException("Sample preview failed")
+                            if (written == 0) continue
+                            offset += written
+                        }
                     } finally { track.stop(); track.release() }
                 }
             }
         }
         dialog.show()
+    }
+
+    private fun confirmClearSelectedPad() {
+        if (!loadedPads[selectedPad]) {
+            sampleStatus.text = "PAD " + (selectedPad + 1) + " IS ALREADY EMPTY"
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Clear pad " + (selectedPad + 1) + "?")
+            .setMessage("This removes the sample assigned to this pad. It does not affect other pads.")
+            .setNegativeButton("CANCEL", null)
+            .setPositiveButton("CLEAR") { _, _ ->
+                nativeStop()
+                val cleared = nativeClearSample(selectedPad)
+                val restarted = nativeStart()
+                if (cleared) loadedPads[selectedPad] = false
+                sampleStatus.text = if (cleared) "PAD " + (selectedPad + 1) + " CLEARED" else "COULD NOT CLEAR PAD"
+                refreshAudioStatus(!restarted)
+                updateSampleCount()
+            }.show()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
