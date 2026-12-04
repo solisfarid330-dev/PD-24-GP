@@ -2,33 +2,29 @@
 #include <android/log.h>
 #include <oboe/Oboe.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <memory>
 #include <mutex>
 #include <vector>
-#include <algorithm>
 
 namespace {
 constexpr const char* kTag = "PD24Audio";
 constexpr int kPadCount = 16;
 
+struct Sample {
+    std::vector<float> data;
+    int32_t sampleRate = 48000;
+};
+
 class SamplerCallback final : public oboe::AudioStreamDataCallback {
 public:
-    void loadTestSample(int32_t sampleRate) {
-        const int32_t length = sampleRate / 3;
-        sample_.resize(static_cast<size_t>(length));
-        for (int32_t i = 0; i < length; ++i) {
-            const float t = static_cast<float>(i) / static_cast<float>(sampleRate);
-            const float envelope = std::exp(-t * 13.0f);
-            const float body = std::sin(2.0f * 3.14159265f * 110.0f * t);
-            const float snap = std::sin(2.0f * 3.14159265f * 660.0f * t) * std::exp(-t * 45.0f);
-            sample_[static_cast<size_t>(i)] = (body * 0.65f + snap * 0.35f) * envelope * 0.8f;
-        }
-        // A newly loaded sample is not playing. Each voice starts at the
-        // end of the sample and becomes active only after an explicit pad tap.
-        positions_.fill(sample_.size());
+    void loadSamples(const std::array<Sample, kPadCount>& samples, int32_t outputRate) {
+        samples_ = samples;
+        outputRate_ = outputRate;
+        positions_.fill(0.0);
     }
 
     void triggerPad(int pad) {
@@ -42,17 +38,24 @@ public:
 
         for (int pad = 0; pad < kPadCount; ++pad) {
             if (pending_[static_cast<size_t>(pad)].exchange(false)) {
-                positions_[static_cast<size_t>(pad)] = 0;
+                positions_[static_cast<size_t>(pad)] = 0.0;
             }
         }
 
-        const size_t sampleLength = sample_.size();
         for (int32_t frame = 0; frame < numFrames; ++frame) {
             float mixed = 0.0f;
             for (int pad = 0; pad < kPadCount; ++pad) {
-                size_t& position = positions_[static_cast<size_t>(pad)];
-                if (position < sampleLength) {
-                    mixed += sample_[position++];
+                const auto& sample = samples_[static_cast<size_t>(pad)];
+                double& position = positions_[static_cast<size_t>(pad)];
+                const size_t length = sample.data.size();
+                if (length > 0 && position < static_cast<double>(length)) {
+                    const size_t index = static_cast<size_t>(position);
+                    const size_t next = std::min(index + 1, length - 1);
+                    const float fraction = static_cast<float>(position - static_cast<double>(index));
+                    mixed += sample.data[index] +
+                            (sample.data[next] - sample.data[index]) * fraction;
+                    position += static_cast<double>(sample.sampleRate) /
+                                static_cast<double>(outputRate_);
                 }
             }
             mixed = std::max(-1.0f, std::min(1.0f, mixed));
@@ -63,11 +66,13 @@ public:
     }
 
 private:
-    std::vector<float> sample_;
+    std::array<Sample, kPadCount> samples_{};
     std::array<std::atomic<bool>, kPadCount> pending_{};
-    std::array<size_t, kPadCount> positions_{};
+    std::array<double, kPadCount> positions_{};
+    int32_t outputRate_ = 48000;
 };
 
+std::array<Sample, kPadCount> gSamples{};
 std::shared_ptr<oboe::AudioStream> gStream;
 std::shared_ptr<SamplerCallback> gCallback;
 std::mutex gStreamMutex;
@@ -90,7 +95,6 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_pd24gp_MainActivity_nativeStart(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(gStreamMutex);
     if (streamIsRunning()) return JNI_TRUE;
-
     closeStream();
     gCallback = std::make_shared<SamplerCallback>();
 
@@ -109,7 +113,7 @@ Java_com_pd24gp_MainActivity_nativeStart(JNIEnv*, jclass) {
         return JNI_FALSE;
     }
 
-    gCallback->loadTestSample(gStream->getSampleRate());
+    gCallback->loadSamples(gSamples, gStream->getSampleRate());
     const oboe::Result startResult = gStream->requestStart();
     if (startResult != oboe::Result::OK) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "requestStart failed: %s", oboe::convertToText(startResult));
@@ -123,6 +127,24 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeStop(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(gStreamMutex);
     closeStream();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_pd24gp_MainActivity_nativeLoadSample(
+        JNIEnv* env, jclass, jint pad, jfloatArray samples, jint sampleRate) {
+    if (pad < 0 || pad >= kPadCount || samples == nullptr || sampleRate <= 0) return JNI_FALSE;
+    std::lock_guard<std::mutex> lock(gStreamMutex);
+    if (streamIsRunning()) return JNI_FALSE;
+
+    const jsize length = env->GetArrayLength(samples);
+    if (length <= 0) return JNI_FALSE;
+    std::vector<float> decoded(static_cast<size_t>(length));
+    env->GetFloatArrayRegion(samples, 0, length, decoded.data());
+    if (env->ExceptionCheck()) return JNI_FALSE;
+
+    gSamples[static_cast<size_t>(pad)].data = std::move(decoded);
+    gSamples[static_cast<size_t>(pad)].sampleRate = sampleRate;
+    return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT void JNICALL
