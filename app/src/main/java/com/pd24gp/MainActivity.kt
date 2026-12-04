@@ -54,7 +54,6 @@ class MainActivity : Activity() {
     private lateinit var sampleStatus: TextView
     private lateinit var importButton: Button
     private lateinit var micButton: Button
-    private lateinit var clearButton: Button
     private val loadedPads = BooleanArray(16)
     private val padButtons = arrayOfNulls<Button>(16)
     private var selectedPad = 0
@@ -180,6 +179,8 @@ class MainActivity : Activity() {
         }
         root.addView(sampleStatus)
 
+        micButton = recordControlButton
+
         val sampleActions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -194,12 +195,8 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(2), dp(2), dp(2))
             setOnClickListener { action() }
         }
-        clearButton = compactButton("CLEAR", ::confirmClearSelectedPad)
-        importButton = compactButton("IMPORT", ::chooseAudioFile)
-        micButton = compactButton("MIC SAMPLE", ::beginMicrophoneSampling)
-        sampleActions.addView(clearButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(3) })
-        sampleActions.addView(micButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3); rightMargin = dp(3) })
-        sampleActions.addView(importButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3) })
+        importButton = compactButton("IMPORT AUDIO", ::chooseAudioFile)
+        sampleActions.addView(importButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
         root.addView(sampleActions)
 
         audioStatus = TextView(this).apply {
