@@ -27,6 +27,7 @@ std::atomic<int> gActivePattern{0};
 std::atomic<int> gCurrentStep{0};
 std::atomic<bool> gSequencerPlaying{false};
 std::atomic<bool> gRestartSequencer{true};
+std::atomic<bool> gRetriggerMode{false};
 
 struct Sample {
     std::vector<float> data;
@@ -221,6 +222,13 @@ private:
 
     void startVoice(int pad, int sliceIndex = -1, int sliceCount = 1) {
         if (pad < 0 || pad >= kPadCount || samples_[static_cast<size_t>(pad)].data.empty()) return;
+
+        // In retrigger mode, stop this pad's current voices but leave other pads alone.
+        if (gRetriggerMode.load(std::memory_order_relaxed)) {
+            for (auto& voice : voices_) {
+                if (voice.active && voice.pad == pad) voice.active = false;
+            }
+        }
 
         Voice* selected = nullptr;
         for (auto& voice : voices_) {
@@ -419,6 +427,11 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetTempo(JNIEnv*, jclass, jint bpm) {
     if (gCallback) gCallback->setTempo(bpm);
 }
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetRetriggerMode(JNIEnv*, jclass, jboolean enabled) {
+    gRetriggerMode.store(enabled == JNI_TRUE, std::memory_order_relaxed);
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetSequencerPlaying(JNIEnv*, jclass, jboolean playing) {
     if (gCallback) gCallback->setSequencerPlaying(playing == JNI_TRUE);
