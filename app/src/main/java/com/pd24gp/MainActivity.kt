@@ -149,13 +149,16 @@ class MainActivity : Activity() {
             text = "SOUND"; textSize = 11f; isAllCaps = false
             minHeight = 0; minimumHeight = 0; setPadding(dp(4), dp(2), dp(4), dp(2))
             setOnClickListener {
+                sliceMode = false
                 if (armedControl == "RECORD") {
                     armedControl = null
                     refreshControlState()
+                    refreshPadVisuals()
                     confirmClearSelectedPad()
                 } else {
                     armedControl = if (armedControl == "SOUND") null else "SOUND"
                     refreshControlState()
+                    refreshPadVisuals()
                 }
             }
         }
@@ -202,8 +205,9 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(2), dp(2), dp(2)); setOnClickListener { action() }
         }
         patternControlButton = sequencerButton("PATTERN") {
+            sliceMode = false
             armedControl = if (armedControl == "PATTERN") null else "PATTERN"
-            refreshControlState()
+            refreshControlState(); refreshPadVisuals()
         }
         writeControlButton = sequencerButton("WRITE") {
             sequencerEditMode = !sequencerEditMode; armedControl = null; sliceMode = false
@@ -211,8 +215,9 @@ class MainActivity : Activity() {
             padStatus.text = if (sequencerEditMode) "EDIT PATTERN ${currentPattern + 1} • SOUND ${selectedPad + 1}" else "SELECTED SOUND: PAD ${selectedPad + 1}"
         }
         copyControlButton = sequencerButton("COPY") {
+            sliceMode = false
             armedControl = if (armedControl == "COPY_PATTERN") null else "COPY_PATTERN"
-            refreshControlState()
+            refreshControlState(); refreshPadVisuals()
         }
         playControlButton = sequencerButton("PLAY") {
             sequencerPlaying = !sequencerPlaying
