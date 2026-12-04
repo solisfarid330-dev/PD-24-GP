@@ -102,6 +102,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 if (armedControl == "RECORD") {
                     armedControl = null
+                    refreshControlState()
                     confirmClearSelectedPad()
                 } else {
                     armedControl = if (armedControl == "SOUND") null else "SOUND"
@@ -124,7 +125,6 @@ class MainActivity : Activity() {
         val padGrid = GridLayout(this).apply { columnCount = 4; rowCount = 4; useDefaultMargins = false }
         for (index in 0 until 16) {
             val pad = Button(this).apply {
-                text = (index + 1).toString().padStart(2, '0')
                 textSize = 17f; setTextColor(Color.WHITE)
                 setBackgroundColor(Color.rgb(48, 48, 48)); isAllCaps = false
                 minHeight = 0; minimumHeight = 0
