@@ -33,6 +33,13 @@ struct Sample {
     int32_t sampleRate = 48000;
 };
 
+struct PadParameters {
+    std::atomic<float> pitchRatio{1.0f};
+    std::atomic<float> volume{1.0f};
+};
+
+std::array<PadParameters, kPadCount> gPadParameters{};
+
 struct Voice {
     int pad = -1;
     double position = 0.0;
@@ -134,9 +141,12 @@ public:
                     const double x = std::clamp(remainingFrames / releaseFrames, 0.0, 1.0);
                     envelope *= x * x * (3.0 - 2.0 * x);
                 }
-                mixed += rawSample * static_cast<float>(envelope);
+                const auto& padParameters = gPadParameters[static_cast<size_t>(voice.pad)];
+                const float padGain = padParameters.volume.load(std::memory_order_relaxed);
+                const float pitchRatio = padParameters.pitchRatio.load(std::memory_order_relaxed);
+                mixed += rawSample * static_cast<float>(envelope) * padGain;
                 voice.position += static_cast<double>(sample.sampleRate) /
-                        static_cast<double>(outputRate_);
+                        static_cast<double>(outputRate_) * static_cast<double>(pitchRatio);
                 if (voice.position >= static_cast<double>(length)) voice.active = false;
             }
 
@@ -279,6 +289,16 @@ Java_com_pd24gp_MainActivity_nativeClearSample(JNIEnv*, jclass, jint pad) {
     gSamples[static_cast<size_t>(pad)].data.clear();
     gSamples[static_cast<size_t>(pad)].sampleRate = 48000;
     return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetPadTone(JNIEnv*, jclass, jint pad, jfloat pitchSemitones, jfloat volume) {
+    if (pad < 0 || pad >= kPadCount) return;
+    const float boundedPitch = std::clamp(pitchSemitones, -12.0f, 12.0f);
+    const float boundedVolume = std::clamp(volume, 0.0f, 1.0f);
+    gPadParameters[static_cast<size_t>(pad)].pitchRatio.store(
+            std::pow(2.0f, boundedPitch / 12.0f), std::memory_order_relaxed);
+    gPadParameters[static_cast<size_t>(pad)].volume.store(boundedVolume, std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT void JNICALL
