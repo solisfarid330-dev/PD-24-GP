@@ -31,6 +31,8 @@ class MainActivity : Activity() {
     private lateinit var stopAudioButton: Button
     private lateinit var padStatus: TextView
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -40,7 +42,7 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16, 20, 16, 16)
+            setPadding(dp(16), dp(20), dp(16), dp(16))
         }
 
         val title = TextView(this).apply {
@@ -57,7 +59,7 @@ class MainActivity : Activity() {
             textSize = 10f
             setTextColor(Color.LTGRAY)
             letterSpacing = 0.16f
-            setPadding(0, 3, 0, 16)
+            setPadding(0, dp(3), 0, dp(16))
         }
         root.addView(subtitle)
 
@@ -69,8 +71,8 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.rgb(35, 35, 35))
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 58
-            ).apply { bottomMargin = 8 }
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(58)
+            ).apply { bottomMargin = dp(8) }
         }
         root.addView(display)
 
@@ -90,10 +92,10 @@ class MainActivity : Activity() {
                 minimumHeight = 0
                 layoutParams = GridLayout.LayoutParams().apply {
                     width = 0
-                    height = 92
+                    height = dp(92)
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                     rowSpec = GridLayout.spec(GridLayout.UNDEFINED)
-                    setMargins(4, 4, 4, 4)
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
                 }
                 setOnClickListener {
                     nativeTriggerPad(index - 1)
@@ -109,7 +111,7 @@ class MainActivity : Activity() {
             textSize = 11f
             setTextColor(Color.LTGRAY)
             typeface = Typeface.MONOSPACE
-            setPadding(0, 6, 0, 0)
+            setPadding(0, dp(6), 0, 0)
         }
         root.addView(padStatus)
 
@@ -118,7 +120,7 @@ class MainActivity : Activity() {
             textSize = 11f
             setTextColor(Color.LTGRAY)
             typeface = Typeface.MONOSPACE
-            setPadding(0, 8, 0, 6)
+            setPadding(0, dp(8), 0, dp(6))
         }
         root.addView(audioStatus)
 
@@ -137,7 +139,7 @@ class MainActivity : Activity() {
         }
         audioControls.addView(startAudioButton, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-        ).apply { rightMargin = 6 })
+        ).apply { rightMargin = dp(6) })
 
         stopAudioButton = Button(this).apply {
             text = "STOP AUDIO"
@@ -149,7 +151,7 @@ class MainActivity : Activity() {
         }
         audioControls.addView(stopAudioButton, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-        ).apply { leftMargin = 6 })
+        ).apply { leftMargin = dp(6) })
 
         root.addView(audioControls)
         setContentView(root)
