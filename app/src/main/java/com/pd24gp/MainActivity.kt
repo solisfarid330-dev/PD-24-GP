@@ -129,16 +129,20 @@ class MainActivity : Activity() {
             text = "PD-24 GP"; textSize = 20f; setTextColor(Color.WHITE)
             typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); letterSpacing = 0.12f
         })
-        root.addView(TextView(this).apply {
+        val subtitleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        subtitleRow.addView(TextView(this).apply {
             text = "PORTABLE DEVICE  /  GRAND PRIX"; textSize = 10f
             setTextColor(Color.LTGRAY); letterSpacing = 0.16f
-            setPadding(0, 0, 0, dp(4))
-        })
-        root.addView(Button(this).apply {
-            text = "SETTINGS"; textSize = 10f; isAllCaps = false
-            minHeight = 0; minimumHeight = 0; setPadding(dp(4), 0, dp(4), 0)
+        }, LinearLayout.LayoutParams(0, dp(30), 1f))
+        subtitleRow.addView(Button(this).apply {
+            text = "SETTINGS"; textSize = 9f; isAllCaps = false
+            minHeight = 0; minimumHeight = 0; setPadding(dp(3), 0, dp(3), 0)
             setOnClickListener { showPlaybackSettings() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32)).apply { bottomMargin = dp(4) })
+        }, LinearLayout.LayoutParams(dp(78), dp(28)))
+        root.addView(subtitleRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)).apply { bottomMargin = dp(4) })
         root.addView(TextView(this).apply {
             text = "SAMPLE DECK"; gravity = Gravity.CENTER; textSize = 14f
             typeface = Typeface.MONOSPACE; setTextColor(Color.WHITE)
