@@ -21,7 +21,6 @@ import android.widget.Button
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.ScrollView
 import android.widget.Toast
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -70,22 +69,22 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(20), dp(16), dp(16))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
         }
         root.addView(TextView(this).apply {
-            text = "PD-24 GP"; textSize = 25f; setTextColor(Color.WHITE)
+            text = "PD-24 GP"; textSize = 20f; setTextColor(Color.WHITE)
             typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); letterSpacing = 0.12f
         })
         root.addView(TextView(this).apply {
             text = "PORTABLE DEVICE  /  GRAND PRIX"; textSize = 10f
             setTextColor(Color.LTGRAY); letterSpacing = 0.16f
-            setPadding(0, dp(3), 0, dp(16))
+            setPadding(0, 0, 0, dp(4))
         })
         root.addView(TextView(this).apply {
             text = "SAMPLE DECK"; gravity = Gravity.CENTER; textSize = 14f
             typeface = Typeface.MONOSPACE; setTextColor(Color.WHITE)
             setBackgroundColor(Color.rgb(35, 35, 35))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
                 .apply { bottomMargin = dp(8) }
         })
 
@@ -93,14 +92,14 @@ class MainActivity : Activity() {
         for (index in 0 until 16) {
             val pad = Button(this).apply {
                 text = (index + 1).toString().padStart(2, '0')
-                textSize = 19f; setTextColor(Color.WHITE)
+                textSize = 17f; setTextColor(Color.WHITE)
                 setBackgroundColor(Color.rgb(48, 48, 48)); isAllCaps = false
                 minHeight = 0; minimumHeight = 0
                 layoutParams = GridLayout.LayoutParams().apply {
-                    width = 0; height = dp(112)
+                    width = 0; height = dp(76)
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                     rowSpec = GridLayout.spec(GridLayout.UNDEFINED)
-                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                    setMargins(dp(3), dp(3), dp(3), dp(3))
                 }
                 setOnClickListener {
                     selectedPad = index
@@ -119,56 +118,51 @@ class MainActivity : Activity() {
 
         padStatus = TextView(this).apply {
             text = "SELECTED PAD: 01"; textSize = 11f; setTextColor(Color.LTGRAY)
-            typeface = Typeface.MONOSPACE; setPadding(0, dp(6), 0, 0)
+            typeface = Typeface.MONOSPACE; setPadding(0, dp(2), 0, 0)
         }
         root.addView(padStatus)
         sampleStatus = TextView(this).apply {
             text = "STARTER BANK: 8 MELODIC  /  8 DRUM"; textSize = 11f
             setTextColor(Color.LTGRAY); typeface = Typeface.MONOSPACE
-            setPadding(0, dp(5), 0, dp(4))
+            setPadding(0, dp(2), 0, dp(2))
         }
         root.addView(sampleStatus)
 
-        clearButton = Button(this).apply {
-            text = "CLEAR SELECTED PAD"; isAllCaps = false
-            setOnClickListener { confirmClearSelectedPad() }
+        val sampleActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
         }
-        root.addView(clearButton)
-        importButton = Button(this).apply {
-            text = "IMPORT AUDIO FILE"; isAllCaps = false
-            setOnClickListener { chooseAudioFile() }
+        fun compactButton(label: String, action: () -> Unit): Button = Button(this).apply {
+            text = label
+            textSize = 10f
+            isAllCaps = false
+            minHeight = 0
+            minimumHeight = 0
+            minWidth = 0
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            setOnClickListener { action() }
         }
-        root.addView(importButton)
-        micButton = Button(this).apply {
-            text = "SAMPLE MICROPHONE TO SELECTED PAD"; isAllCaps = false
-            setOnClickListener { beginMicrophoneSampling() }
-        }
-        root.addView(micButton)
+        clearButton = compactButton("CLEAR", ::confirmClearSelectedPad)
+        importButton = compactButton("IMPORT", ::chooseAudioFile)
+        micButton = compactButton("MIC SAMPLE", ::beginMicrophoneSampling)
+        sampleActions.addView(clearButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(3) })
+        sampleActions.addView(micButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3); rightMargin = dp(3) })
+        sampleActions.addView(importButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3) })
+        root.addView(sampleActions)
 
         audioStatus = TextView(this).apply {
-            text = "AUDIO: CHECKING…"; textSize = 11f; setTextColor(Color.LTGRAY)
-            typeface = Typeface.MONOSPACE; setPadding(0, dp(8), 0, dp(6))
+            text = "AUDIO: CHECKING…"; textSize = 10f; setTextColor(Color.LTGRAY)
+            typeface = Typeface.MONOSPACE; gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(2))
         }
         root.addView(audioStatus)
         val audioControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        startAudioButton = Button(this).apply {
-            text = "START AUDIO"; isAllCaps = false
-            setOnClickListener { val ok = nativeStart(); refreshAudioStatus(!ok) }
-        }
-        audioControls.addView(startAudioButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            .apply { rightMargin = dp(6) })
-        stopAudioButton = Button(this).apply {
-            text = "STOP AUDIO"; isAllCaps = false
-            setOnClickListener { nativeStop(); refreshAudioStatus() }
-        }
-        audioControls.addView(stopAudioButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            .apply { leftMargin = dp(6) })
+        startAudioButton = compactButton("START AUDIO") { val ok = nativeStart(); refreshAudioStatus(!ok) }
+        stopAudioButton = compactButton("STOP AUDIO") { nativeStop(); refreshAudioStatus() }
+        audioControls.addView(startAudioButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(3) })
+        audioControls.addView(stopAudioButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(3) })
         root.addView(audioControls)
-        val scrollView = ScrollView(this).apply {
-            isFillViewport = true
-            addView(root)
-        }
-        setContentView(scrollView)
+        setContentView(root)
 
         loadStarterBank()
         val started = nativeStart()
