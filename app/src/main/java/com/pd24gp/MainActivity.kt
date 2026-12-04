@@ -49,6 +49,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeTriggerPad(pad: Int)
         @JvmStatic external fun nativeSetPadTone(pad: Int, pitchSemitones: Float, volume: Float)
         @JvmStatic external fun nativeSetPadFilter(pad: Int, cutoffHz: Float, resonanceQ: Float)
+        @JvmStatic external fun nativeSetPadTrim(pad: Int, startFraction: Float, lengthFraction: Float)
         @JvmStatic external fun nativeLoadSample(pad: Int, samples: FloatArray, sampleRate: Int): Boolean
         @JvmStatic external fun nativeClearSample(pad: Int): Boolean
         @JvmStatic external fun nativeIsRunning(): Boolean
@@ -73,9 +74,13 @@ class MainActivity : Activity() {
     private val padVolume = IntArray(16) { 100 }
     private val padFilterCutoff = FloatArray(16) { 20000f }
     private val padFilterResonance = FloatArray(16) { 0.707f }
+    private val padTrimStart = FloatArray(16) { 0f }
+    private val padTrimLength = FloatArray(16) { 1f }
     private var filterMode = false
+    private var trimMode = false
     private lateinit var toneModeButton: Button
     private lateinit var filterModeButton: Button
+    private lateinit var trimModeButton: Button
     private lateinit var pitchSlider: SeekBar
     private lateinit var volumeSlider: SeekBar
     private lateinit var pitchValue: TextView
@@ -286,12 +291,17 @@ class MainActivity : Activity() {
         toneModeButton = Button(this).apply {
             text = "TONE"; textSize = 9f; isAllCaps = false; minHeight = 0; minimumHeight = 0; minWidth = 0
             setPadding(dp(5), 0, dp(5), 0)
-            setOnClickListener { filterMode = false; refreshToneControls() }
+            setOnClickListener { filterMode = false; trimMode = false; refreshToneControls() }
         }
         filterModeButton = Button(this).apply {
             text = "FILTER"; textSize = 9f; isAllCaps = false; minHeight = 0; minimumHeight = 0; minWidth = 0
             setPadding(dp(5), 0, dp(5), 0)
-            setOnClickListener { filterMode = true; refreshToneControls() }
+            setOnClickListener { filterMode = true; trimMode = false; refreshToneControls() }
+        }
+        trimModeButton = Button(this).apply {
+            text = "TRIM"; textSize = 9f; isAllCaps = false; minHeight = 0; minimumHeight = 0; minWidth = 0
+            setPadding(dp(4), 0, dp(4), 0)
+            setOnClickListener { filterMode = false; trimMode = true; refreshToneControls() }
         }
         toneTitle = TextView(this).apply {
             text = "TONE  /  SOUND 01"
@@ -301,7 +311,8 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         modeHeader.addView(toneModeButton, LinearLayout.LayoutParams(dp(58), dp(28)).apply { rightMargin = dp(3) })
-        modeHeader.addView(filterModeButton, LinearLayout.LayoutParams(dp(64), dp(28)).apply { rightMargin = dp(6) })
+        modeHeader.addView(filterModeButton, LinearLayout.LayoutParams(dp(58), dp(28)).apply { rightMargin = dp(2) })
+        modeHeader.addView(trimModeButton, LinearLayout.LayoutParams(dp(52), dp(28)).apply { rightMargin = dp(5) })
         modeHeader.addView(toneTitle, LinearLayout.LayoutParams(0, dp(20), 1f))
         tonePanel.addView(modeHeader, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)))
 
@@ -342,6 +353,10 @@ class MainActivity : Activity() {
                     padFilterCutoff[selectedPad] = cutoff
                     pitchValue.text = formatCutoff(cutoff)
                     nativeSetPadFilter(selectedPad, cutoff, padFilterResonance[selectedPad])
+                } else if (trimMode) {
+                    padTrimStart[selectedPad] = (progress / 1000f).coerceIn(0f, 0.99f)
+                    pitchValue.text = String.format(Locale.US, "%.1f%%", padTrimStart[selectedPad] * 100f)
+                    nativeSetPadTrim(selectedPad, padTrimStart[selectedPad], padTrimLength[selectedPad])
                 } else {
                     padPitchSemitones[selectedPad] = (progress / 1000f * 24f) - 12f
                     pitchValue.text = String.format(Locale.US, "%+.1f st", padPitchSemitones[selectedPad])
@@ -358,6 +373,10 @@ class MainActivity : Activity() {
                     padFilterResonance[selectedPad] = resonance
                     volumeValue.text = String.format(Locale.US, "Q %.2f", resonance)
                     nativeSetPadFilter(selectedPad, padFilterCutoff[selectedPad], resonance)
+                } else if (trimMode) {
+                    padTrimLength[selectedPad] = (progress / 1000f).coerceIn(0.01f, 1f)
+                    volumeValue.text = String.format(Locale.US, "%.1f%%", padTrimLength[selectedPad] * 100f)
+                    nativeSetPadTrim(selectedPad, padTrimStart[selectedPad], padTrimLength[selectedPad])
                 } else {
                     padVolume[selectedPad] = progress
                     volumeValue.text = "$progress%"
@@ -692,9 +711,11 @@ class MainActivity : Activity() {
     }
 
     private fun refreshToneControls() {
-        toneTitle.text = "${if (filterMode) "FILTER" else "TONE"}  /  SOUND ${String.format(Locale.US, "%02d", selectedPad + 1)}"
-        toneModeButton.setBackgroundColor(if (!filterMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
+        val modeName = when { filterMode -> "FILTER"; trimMode -> "TRIM"; else -> "TONE" }
+        toneTitle.text = "$modeName  /  SOUND ${String.format(Locale.US, "%02d", selectedPad + 1)}"
+        toneModeButton.setBackgroundColor(if (!filterMode && !trimMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
         filterModeButton.setBackgroundColor(if (filterMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
+        trimModeButton.setBackgroundColor(if (trimMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
         if (filterMode) {
             volumeSlider.max = 950
             pitchSlider.progress = (Math.log(padFilterCutoff[selectedPad].coerceIn(20f, 20000f) / 20.0) / Math.log(1000.0) * 1000.0).toInt().coerceIn(0, 1000)
@@ -704,6 +725,16 @@ class MainActivity : Activity() {
             nativeSetPadFilter(selectedPad, padFilterCutoff[selectedPad], padFilterResonance[selectedPad])
             (pitchSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "A  CUTOFF" }
             (volumeSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "B  RESON." }
+        } else if (trimMode) {
+            pitchSlider.max = 1000
+            volumeSlider.max = 1000
+            pitchSlider.progress = (padTrimStart[selectedPad] * 1000f).toInt().coerceIn(0, 990)
+            volumeSlider.progress = (padTrimLength[selectedPad] * 1000f).toInt().coerceIn(10, 1000)
+            pitchValue.text = String.format(Locale.US, "%.1f%%", padTrimStart[selectedPad] * 100f)
+            volumeValue.text = String.format(Locale.US, "%.1f%%", padTrimLength[selectedPad] * 100f)
+            nativeSetPadTrim(selectedPad, padTrimStart[selectedPad], padTrimLength[selectedPad])
+            (pitchSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "A  START" }
+            (volumeSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "B  LENGTH" }
         } else {
             volumeSlider.max = 100
             pitchSlider.progress = ((padPitchSemitones[selectedPad] + 12f) / 24f * 1000f).toInt().coerceIn(0, 1000)
@@ -712,6 +743,7 @@ class MainActivity : Activity() {
             volumeValue.text = "${padVolume[selectedPad]}%"
             nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], padVolume[selectedPad] / 100f)
             (pitchSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "A  PITCH" }
+            pitchSlider.max = 1000
             (volumeSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "B  VOLUME" }
         }
     }
