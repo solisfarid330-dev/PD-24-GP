@@ -46,6 +46,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeSampleRate(): Int
         @JvmStatic external fun nativeFramesPerBurst(): Int
         @JvmStatic external fun nativeSetStep(pattern: Int, track: Int, step: Int, enabled: Boolean)
+        @JvmStatic external fun nativeSetPattern(pattern: Int)
         @JvmStatic external fun nativeSetTempo(bpm: Int)
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
     }
@@ -173,7 +174,7 @@ class MainActivity : Activity() {
                     selectedPad = index
                     when (armedControl) {
                         "PATTERN" -> {
-                            currentPattern = index; armedControl = null
+                            currentPattern = index; nativeSetPattern(currentPattern); armedControl = null
                             padStatus.text = "PATTERN SELECTED: ${currentPattern + 1}"
                             sampleStatus.text = "PATTERN ${currentPattern + 1} • 16 STEPS"
                         }
