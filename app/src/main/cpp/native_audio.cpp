@@ -20,6 +20,7 @@ using StepMatrix = std::array<std::array<std::array<std::atomic<bool>, kStepCoun
 StepMatrix gSteps{};
 std::atomic<int> gTempoBpm{120};
 std::atomic<int> gActivePattern{0};
+std::atomic<int> gCurrentStep{0};
 std::atomic<bool> gSequencerPlaying{false};
 std::atomic<bool> gRestartSequencer{true};
 
@@ -67,6 +68,7 @@ public:
         const double framesPerStep = static_cast<double>(outputRate_) * 60.0 / (static_cast<double>(gTempoBpm.load()) * 4.0);
         for (int32_t frame = 0; frame < numFrames; ++frame) {
             if (sequencerActive && framesUntilNextStep_ <= 0.0) {
+                gCurrentStep.store(currentStep_);
                 for (int pad = 0; pad < kPadCount; ++pad) {
                     if (gSteps[static_cast<size_t>(activePattern)][static_cast<size_t>(pad)][static_cast<size_t>(currentStep_)].load()) {
                         positions_[static_cast<size_t>(pad)] = 0.0;
@@ -232,4 +234,9 @@ Java_com_pd24gp_MainActivity_nativeSetSequencerPlaying(JNIEnv*, jclass, jboolean
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetPattern(JNIEnv*, jclass, jint pattern) {
     if (gCallback) gCallback->setPattern(pattern);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_pd24gp_MainActivity_nativeGetCurrentStep(JNIEnv*, jclass) {
+    return gCurrentStep.load();
 }
