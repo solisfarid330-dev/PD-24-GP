@@ -26,6 +26,9 @@ public:
             const float snap = std::sin(2.0f * 3.14159265f * 660.0f * t) * std::exp(-t * 45.0f);
             sample_[static_cast<size_t>(i)] = (body * 0.65f + snap * 0.35f) * envelope * 0.8f;
         }
+        // A newly loaded sample is not playing. Each voice starts at the
+        // end of the sample and becomes active only after an explicit pad tap.
+        positions_.fill(sample_.size());
     }
 
     void triggerPad(int pad) {
