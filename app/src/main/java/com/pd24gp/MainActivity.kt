@@ -14,6 +14,8 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.pm.PackageManager
 import android.view.Gravity
 import android.view.ViewGroup
@@ -21,6 +23,7 @@ import android.widget.Button
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.SeekBar
 import android.widget.Toast
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -49,6 +52,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeSetPattern(pattern: Int)
         @JvmStatic external fun nativeSetTempo(bpm: Int)
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
+        @JvmStatic external fun nativeGetCurrentStep(): Int
     }
 
     private lateinit var audioStatus: TextView
@@ -67,6 +71,11 @@ class MainActivity : Activity() {
     private lateinit var patternControlButton: Button
     private lateinit var writeControlButton: Button
     private lateinit var playControlButton: Button
+    private lateinit var patternReadout: TextView
+    private lateinit var tempoReadout: TextView
+    private lateinit var stepReadout: TextView
+    private var tempoBpm = 120
+    private val uiHandler = Handler(Looper.getMainLooper())
     private var currentPattern = 0
     private var sequencerEditMode = false
     private var sequencerPlaying = false
@@ -148,7 +157,7 @@ class MainActivity : Activity() {
         }
         playControlButton = sequencerButton("PLAY") {
             sequencerPlaying = !sequencerPlaying
-            nativeSetTempo(120); nativeSetSequencerPlaying(sequencerPlaying)
+            nativeSetTempo(tempoBpm); nativeSetSequencerPlaying(sequencerPlaying)
             refreshControlState()
             sampleStatus.text = if (sequencerPlaying) "PATTERN ${currentPattern + 1} PLAYING • 120 BPM" else "SEQUENCER STOPPED"
         }
@@ -156,6 +165,39 @@ class MainActivity : Activity() {
         sequencerControls.addView(writeControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         sequencerControls.addView(playControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2) })
         root.addView(sequencerControls)
+
+        val sequencerInfo = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        patternReadout = TextView(this).apply {
+            text = "PATTERN 01 / 16"; textSize = 10f; typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE); gravity = Gravity.CENTER_VERTICAL
+        }
+        stepReadout = TextView(this).apply {
+            text = "STEP -- / 16"; textSize = 10f; typeface = Typeface.MONOSPACE
+            setTextColor(Color.LTGRAY); gravity = Gravity.CENTER
+        }
+        tempoReadout = TextView(this).apply {
+            text = "120 BPM"; textSize = 10f; typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE); gravity = Gravity.CENTER_VERTICAL
+        }
+        sequencerInfo.addView(patternReadout, LinearLayout.LayoutParams(0, dp(28), 1f))
+        sequencerInfo.addView(stepReadout, LinearLayout.LayoutParams(0, dp(28), 1f))
+        sequencerInfo.addView(tempoReadout, LinearLayout.LayoutParams(0, dp(28), 1f))
+        root.addView(sequencerInfo)
+
+        val tempoSlider = SeekBar(this).apply {
+            max = 200
+            progress = tempoBpm - 40
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    tempoBpm = progress + 40
+                    tempoReadout.text = "$tempoBpm BPM"
+                    nativeSetTempo(tempoBpm)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }
+        root.addView(tempoSlider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)))
 
         val padGrid = GridLayout(this).apply { columnCount = 4; rowCount = 4; useDefaultMargins = false }
         for (index in 0 until 16) {
@@ -174,6 +216,7 @@ class MainActivity : Activity() {
                     when (armedControl) {
                         "PATTERN" -> {
                             currentPattern = index; nativeSetPattern(currentPattern); armedControl = null
+                            patternReadout.text = "PATTERN ${String.format("%02d", currentPattern + 1)} / 16"
                             padStatus.text = "PATTERN SELECTED: ${currentPattern + 1}"
                             sampleStatus.text = "PATTERN ${currentPattern + 1} • 16 STEPS"
                         }
@@ -265,6 +308,20 @@ class MainActivity : Activity() {
         val started = nativeStart()
         refreshAudioStatus(!started)
         updateSampleCount()
+        uiHandler.post(stepIndicatorUpdater)
+    }
+
+    private val stepIndicatorUpdater = object : Runnable {
+        override fun run() {
+            if (sequencerPlaying) {
+                val step = nativeGetCurrentStep()
+                stepReadout.text = "STEP ${String.format("%02d", step + 1)} / 16"
+                refreshPadVisuals()
+            } else {
+                stepReadout.text = "STEP -- / 16"
+            }
+            uiHandler.postDelayed(this, 50)
+        }
     }
 
     private fun chooseAudioFile() {
@@ -673,6 +730,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        uiHandler.removeCallbacks(stepIndicatorUpdater)
         nativeStop()
         decoderExecutor.shutdown()
         super.onDestroy()
