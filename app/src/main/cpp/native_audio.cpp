@@ -13,6 +13,8 @@
 namespace {
 constexpr const char* kTag = "PD24Audio";
 constexpr int kPadCount = 16;
+constexpr int kPatternCount = 16;
+constexpr int kStepCount = 16;
 
 struct Sample {
     std::vector<float> data;
@@ -33,6 +35,12 @@ public:
     void triggerPad(int pad) {
         if (pad >= 0 && pad < kPadCount) pending_[static_cast<size_t>(pad)].store(true);
     }
+    void setStep(int pattern, int track, int step, bool enabled) {
+        if (pattern >= 0 && pattern < kPatternCount && track >= 0 && track < kPadCount && step >= 0 && step < kStepCount)
+            steps_[static_cast<size_t>(pattern)][static_cast<size_t>(track)][static_cast<size_t>(step)].store(enabled);
+    }
+    void setTempo(int bpm) { tempoBpm_.store(std::max(40, std::min(240, bpm))); }
+    void setSequencerPlaying(bool playing) { restartSequencer_.store(true); sequencerPlaying_.store(playing); }
 
     oboe::DataCallbackResult onAudioReady(
             oboe::AudioStream*, void* audioData, int32_t numFrames) override {
@@ -45,7 +53,22 @@ public:
             }
         }
 
+        if (restartSequencer_.exchange(false)) { currentStep_ = 0; framesUntilNextStep_ = 0.0; }
+        const bool sequencerActive = sequencerPlaying_.load();
+        const int activePattern = activePattern_.load();
+        const double framesPerStep = static_cast<double>(outputRate_) * 60.0 / (static_cast<double>(tempoBpm_.load()) * 4.0);
         for (int32_t frame = 0; frame < numFrames; ++frame) {
+            if (sequencerActive && framesUntilNextStep_ <= 0.0) {
+                for (int pad = 0; pad < kPadCount; ++pad) {
+                    if (steps_[static_cast<size_t>(activePattern)][static_cast<size_t>(pad)][static_cast<size_t>(currentStep_)].load()) {
+                        positions_[static_cast<size_t>(pad)] = 0.0;
+                        pending_[static_cast<size_t>(pad)].store(false);
+                    }
+                }
+                currentStep_ = (currentStep_ + 1) % kStepCount;
+                framesUntilNextStep_ += framesPerStep;
+            }
+            if (sequencerActive) framesUntilNextStep_ -= 1.0;
             float mixed = 0.0f;
             for (int pad = 0; pad < kPadCount; ++pad) {
                 const auto& sample = samples_[static_cast<size_t>(pad)];
@@ -73,6 +96,13 @@ private:
     std::array<std::atomic<bool>, kPadCount> pending_{};
     std::array<double, kPadCount> positions_{};
     int32_t outputRate_ = 48000;
+    std::array<std::array<std::array<std::atomic<bool>, kStepCount>, kPadCount>, kPatternCount> steps_{};
+    std::atomic<int> tempoBpm_{120};
+    std::atomic<bool> sequencerPlaying_{false};
+    std::atomic<bool> restartSequencer_{true};
+    std::atomic<int> activePattern_{0};
+    int currentStep_ = 0;
+    double framesUntilNextStep_ = 0.0;
 };
 
 std::array<Sample, kPadCount> gSamples{};
@@ -181,4 +211,17 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_pd24gp_MainActivity_nativeFramesPerBurst(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(gStreamMutex);
     return streamIsRunning() ? gStream->getFramesPerBurst() : 0;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetStep(JNIEnv*, jclass, jint pattern, jint track, jint step, jboolean enabled) {
+    if (gCallback) gCallback->setStep(pattern, track, step, enabled == JNI_TRUE);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetTempo(JNIEnv*, jclass, jint bpm) {
+    if (gCallback) gCallback->setTempo(bpm);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetSequencerPlaying(JNIEnv*, jclass, jboolean playing) {
+    if (gCallback) gCallback->setSequencerPlaying(playing == JNI_TRUE);
 }
