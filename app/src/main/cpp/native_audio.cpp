@@ -26,16 +26,34 @@ public:
 std::shared_ptr<oboe::AudioStream> gStream;
 std::shared_ptr<SilentAudioCallback> gCallback;
 std::mutex gStreamMutex;
+
+bool streamIsRunning() {
+    return gStream && gStream->getState() == oboe::StreamState::Started;
+}
+
+void closeStream() {
+    if (gStream) {
+        if (gStream->getState() == oboe::StreamState::Started) {
+            gStream->requestStop();
+        }
+        gStream->close();
+        gStream.reset();
+    }
+    gCallback.reset();
+}
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_pd24gp_MainActivity_nativeStart(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(gStreamMutex);
-    if (gStream && gStream->getState() == oboe::StreamState::Started) {
+
+    if (streamIsRunning()) {
         return JNI_TRUE;
     }
 
+    closeStream();
     gCallback = std::make_shared<SilentAudioCallback>();
+
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
             ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
@@ -48,8 +66,7 @@ Java_com_pd24gp_MainActivity_nativeStart(JNIEnv*, jclass) {
     if (openResult != oboe::Result::OK || !gStream) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "openStream failed: %s",
                             oboe::convertToText(openResult));
-        gStream.reset();
-        gCallback.reset();
+        closeStream();
         return JNI_FALSE;
     }
 
@@ -57,35 +74,35 @@ Java_com_pd24gp_MainActivity_nativeStart(JNIEnv*, jclass) {
     if (startResult != oboe::Result::OK) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "requestStart failed: %s",
                             oboe::convertToText(startResult));
-        gStream->close();
-        gStream.reset();
-        gCallback.reset();
+        closeStream();
         return JNI_FALSE;
     }
 
-    __android_log_print(ANDROID_LOG_INFO, kTag, "Audio stream started");
+    __android_log_print(ANDROID_LOG_INFO, kTag, "Audio stream start requested");
     return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeStop(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(gStreamMutex);
-    if (gStream) {
-        gStream->requestStop();
-        gStream->close();
-        gStream.reset();
-    }
-    gCallback.reset();
+    closeStream();
+    __android_log_print(ANDROID_LOG_INFO, kTag, "Audio stream stopped and closed");
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_pd24gp_MainActivity_nativeIsRunning(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(gStreamMutex);
+    return streamIsRunning() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_pd24gp_MainActivity_nativeSampleRate(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(gStreamMutex);
-    return gStream ? gStream->getSampleRate() : 0;
+    return streamIsRunning() ? gStream->getSampleRate() : 0;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_pd24gp_MainActivity_nativeFramesPerBurst(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(gStreamMutex);
-    return gStream ? gStream->getFramesPerBurst() : 0;
+    return streamIsRunning() ? gStream->getFramesPerBurst() : 0;
 }
