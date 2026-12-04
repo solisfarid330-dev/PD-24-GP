@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -15,6 +16,10 @@ constexpr const char* kTag = "PD24Audio";
 constexpr int kPadCount = 16;
 constexpr int kPatternCount = 16;
 constexpr int kStepCount = 16;
+constexpr int kVoiceCount = 32;
+constexpr float kLimiterThreshold = 0.90f;
+constexpr float kLimiterAttack = 0.35f;
+constexpr float kLimiterRelease = 0.0015f;
 
 using StepMatrix = std::array<std::array<std::array<std::atomic<bool>, kStepCount>, kPadCount>, kPatternCount>;
 StepMatrix gSteps{};
@@ -29,20 +34,31 @@ struct Sample {
     int32_t sampleRate = 48000;
 };
 
+struct Voice {
+    int pad = -1;
+    double position = 0.0;
+    uint64_t age = 0;
+    bool active = false;
+};
+
 class SamplerCallback final : public oboe::AudioStreamDataCallback {
 public:
     void loadSamples(const std::array<Sample, kPadCount>& samples, int32_t outputRate) {
         samples_ = samples;
         outputRate_ = outputRate;
-        for (int pad = 0; pad < kPadCount; ++pad) {
-            positions_[static_cast<size_t>(pad)] = static_cast<double>(samples_[static_cast<size_t>(pad)].data.size());
-            pending_[static_cast<size_t>(pad)].store(false);
-        }
+        for (auto& voice : voices_) voice = Voice{};
+        for (auto& count : pendingTriggers_) count.store(0);
+        for (auto& count : observedTriggers_) count = 0;
+        nextVoiceAge_ = 0;
+        limiterGain_ = 1.0f;
     }
 
     void triggerPad(int pad) {
-        if (pad >= 0 && pad < kPadCount) pending_[static_cast<size_t>(pad)].store(true);
+        if (pad >= 0 && pad < kPadCount) {
+            pendingTriggers_[static_cast<size_t>(pad)].fetch_add(1, std::memory_order_release);
+        }
     }
+
     void setStep(int pattern, int track, int step, bool enabled) {
         if (pattern >= 0 && pattern < kPatternCount && track >= 0 && track < kPadCount && step >= 0 && step < kStepCount)
             gSteps[static_cast<size_t>(pattern)][static_cast<size_t>(track)][static_cast<size_t>(step)].store(enabled);
@@ -51,63 +67,107 @@ public:
     void setPattern(int pattern) { if (pattern >= 0 && pattern < kPatternCount) gActivePattern.store(pattern); }
     void setSequencerPlaying(bool playing) { gRestartSequencer.store(true); gSequencerPlaying.store(playing); }
 
-    oboe::DataCallbackResult onAudioReady(
-            oboe::AudioStream*, void* audioData, int32_t numFrames) override {
+    oboe::DataCallbackResult onAudioReady(oboe::AudioStream*, void* audioData, int32_t numFrames) override {
         auto* output = static_cast<float*>(audioData);
         std::fill(output, output + numFrames * 2, 0.0f);
 
+        // Consume every queued pad trigger, not just one boolean event per callback.
         for (int pad = 0; pad < kPadCount; ++pad) {
-            if (pending_[static_cast<size_t>(pad)].exchange(false)) {
-                positions_[static_cast<size_t>(pad)] = 0.0;
-            }
+            const size_t index = static_cast<size_t>(pad);
+            const uint32_t requested = pendingTriggers_[index].load(std::memory_order_acquire);
+            uint32_t difference = requested - observedTriggers_[index];
+            observedTriggers_[index] = requested;
+            while (difference-- > 0) startVoice(pad);
         }
 
-        if (gRestartSequencer.exchange(false)) { currentStep_ = 0; framesUntilNextStep_ = 0.0; }
+        if (gRestartSequencer.exchange(false)) {
+            currentStep_ = 0;
+            framesUntilNextStep_ = 0.0;
+        }
         const bool sequencerActive = gSequencerPlaying.load();
         const int activePattern = gActivePattern.load();
-        const double framesPerStep = static_cast<double>(outputRate_) * 60.0 / (static_cast<double>(gTempoBpm.load()) * 4.0);
+        const double framesPerStep = static_cast<double>(outputRate_) * 60.0 /
+                (static_cast<double>(gTempoBpm.load()) * 4.0);
+
         for (int32_t frame = 0; frame < numFrames; ++frame) {
             if (sequencerActive && framesUntilNextStep_ <= 0.0) {
                 gCurrentStep.store(currentStep_);
                 for (int pad = 0; pad < kPadCount; ++pad) {
-                    if (gSteps[static_cast<size_t>(activePattern)][static_cast<size_t>(pad)][static_cast<size_t>(currentStep_)].load()) {
-                        positions_[static_cast<size_t>(pad)] = 0.0;
-                        pending_[static_cast<size_t>(pad)].store(false);
+                    if (gSteps[static_cast<size_t>(activePattern)][static_cast<size_t>(pad)]
+                            [static_cast<size_t>(currentStep_)].load()) {
+                        startVoice(pad);
                     }
                 }
                 currentStep_ = (currentStep_ + 1) % kStepCount;
                 framesUntilNextStep_ += framesPerStep;
             }
             if (sequencerActive) framesUntilNextStep_ -= 1.0;
+
             float mixed = 0.0f;
-            for (int pad = 0; pad < kPadCount; ++pad) {
-                const auto& sample = samples_[static_cast<size_t>(pad)];
-                double& position = positions_[static_cast<size_t>(pad)];
+            for (auto& voice : voices_) {
+                if (!voice.active || voice.pad < 0) continue;
+                const auto& sample = samples_[static_cast<size_t>(voice.pad)];
                 const size_t length = sample.data.size();
-                if (length > 0 && position < static_cast<double>(length)) {
-                    const size_t index = static_cast<size_t>(position);
-                    const size_t next = std::min(index + 1, length - 1);
-                    const float fraction = static_cast<float>(position - static_cast<double>(index));
-                    mixed += sample.data[index] +
-                            (sample.data[next] - sample.data[index]) * fraction;
-                    position += static_cast<double>(sample.sampleRate) /
-                                static_cast<double>(outputRate_);
+                if (length == 0 || voice.position >= static_cast<double>(length)) {
+                    voice.active = false;
+                    continue;
                 }
+
+                const size_t index = static_cast<size_t>(voice.position);
+                const size_t next = std::min(index + 1, length - 1);
+                const float fraction = static_cast<float>(voice.position - static_cast<double>(index));
+                mixed += sample.data[index] +
+                        (sample.data[next] - sample.data[index]) * fraction;
+                voice.position += static_cast<double>(sample.sampleRate) /
+                        static_cast<double>(outputRate_);
+                if (voice.position >= static_cast<double>(length)) voice.active = false;
             }
-            mixed = std::max(-1.0f, std::min(1.0f, mixed));
-            output[frame * 2] = mixed;
-            output[frame * 2 + 1] = mixed;
+
+            // Fast attack / slower release gain control prevents overload without hard clipping.
+            const float peak = std::abs(mixed);
+            const float targetGain = peak > kLimiterThreshold ? kLimiterThreshold / peak : 1.0f;
+            const float coefficient = targetGain < limiterGain_ ? kLimiterAttack : kLimiterRelease;
+            limiterGain_ += (targetGain - limiterGain_) * coefficient;
+            float outputSample = mixed * limiterGain_;
+            outputSample = std::max(-1.0f, std::min(1.0f, outputSample));
+            output[frame * 2] = outputSample;
+            output[frame * 2 + 1] = outputSample;
         }
         return oboe::DataCallbackResult::Continue;
     }
 
 private:
+    void startVoice(int pad) {
+        if (pad < 0 || pad >= kPadCount || samples_[static_cast<size_t>(pad)].data.empty()) return;
+
+        Voice* selected = nullptr;
+        for (auto& voice : voices_) {
+            if (!voice.active) {
+                selected = &voice;
+                break;
+            }
+        }
+        // If the pool is full, steal the oldest voice. A retrigger can never reset
+        // another instance of the same pad because every hit owns its own voice.
+        if (selected == nullptr) {
+            selected = &*std::min_element(voices_.begin(), voices_.end(),
+                    [](const Voice& a, const Voice& b) { return a.age < b.age; });
+        }
+        selected->pad = pad;
+        selected->position = 0.0;
+        selected->age = ++nextVoiceAge_;
+        selected->active = true;
+    }
+
     std::array<Sample, kPadCount> samples_{};
-    std::array<std::atomic<bool>, kPadCount> pending_{};
-    std::array<double, kPadCount> positions_{};
+    std::array<std::atomic<uint32_t>, kPadCount> pendingTriggers_{};
+    std::array<uint32_t, kPadCount> observedTriggers_{};
+    std::array<Voice, kVoiceCount> voices_{};
     int32_t outputRate_ = 48000;
     int currentStep_ = 0;
     double framesUntilNextStep_ = 0.0;
+    uint64_t nextVoiceAge_ = 0;
+    float limiterGain_ = 1.0f;
 };
 
 std::array<Sample, kPadCount> gSamples{};
@@ -168,8 +228,7 @@ Java_com_pd24gp_MainActivity_nativeStop(JNIEnv*, jclass) {
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_pd24gp_MainActivity_nativeLoadSample(
-        JNIEnv* env, jclass, jint pad, jfloatArray samples, jint sampleRate) {
+Java_com_pd24gp_MainActivity_nativeLoadSample(JNIEnv* env, jclass, jint pad, jfloatArray samples, jint sampleRate) {
     if (pad < 0 || pad >= kPadCount || samples == nullptr || sampleRate <= 0) return JNI_FALSE;
     std::lock_guard<std::mutex> lock(gStreamMutex);
     if (streamIsRunning()) return JNI_FALSE;
@@ -230,12 +289,10 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetSequencerPlaying(JNIEnv*, jclass, jboolean playing) {
     if (gCallback) gCallback->setSequencerPlaying(playing == JNI_TRUE);
 }
-
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetPattern(JNIEnv*, jclass, jint pattern) {
     if (gCallback) gCallback->setPattern(pattern);
 }
-
 extern "C" JNIEXPORT jint JNICALL
 Java_com_pd24gp_MainActivity_nativeGetCurrentStep(JNIEnv*, jclass) {
     return gCurrentStep.load();
