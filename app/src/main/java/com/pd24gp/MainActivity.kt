@@ -612,7 +612,12 @@ class MainActivity : Activity() {
             for (i in data.indices) {
                 val t = i.toDouble() / SAMPLE_RATE
                 val envelope = exp(-t * (3.0 + pad * 0.18))
-                data[i] = ((sin(2.0 * PI * frequency * t) + sin(2.0 * PI * frequency * 2.01 * t) * 0.22) * envelope * 0.72).toFloat()
+                val releaseFrames = SAMPLE_RATE * 30 / 1000
+                val release = if (i < data.size - releaseFrames) 1.0 else {
+                    val x = (data.size - 1 - i).toDouble() / releaseFrames
+                    x * x * (3.0 - 2.0 * x)
+                }
+                data[i] = ((sin(2.0 * PI * frequency * t) + sin(2.0 * PI * frequency * 2.01 * t) * 0.22) * envelope * release * 0.72).toFloat()
             }
             loadedPads[pad] = nativeLoadSample(pad, data, SAMPLE_RATE)
         }
@@ -626,7 +631,12 @@ class MainActivity : Activity() {
                     noise = noise * 0.3 + (Math.random() * 2.0 - 1.0) * 0.7
                     noise * decay
                 }
-                data[i] = (value * 0.65).toFloat()
+                val releaseFrames = SAMPLE_RATE * 30 / 1000
+                val release = if (i < data.size - releaseFrames) 1.0 else {
+                    val x = (data.size - 1 - i).toDouble() / releaseFrames
+                    x * x * (3.0 - 2.0 * x)
+                }
+                data[i] = (value * release * 0.65).toFloat()
             }
             loadedPads[pad] = nativeLoadSample(pad, data, SAMPLE_RATE)
         }
