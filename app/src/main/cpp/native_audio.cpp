@@ -24,7 +24,10 @@ public:
     void loadSamples(const std::array<Sample, kPadCount>& samples, int32_t outputRate) {
         samples_ = samples;
         outputRate_ = outputRate;
-        positions_.fill(0.0);
+        for (int pad = 0; pad < kPadCount; ++pad) {
+            positions_[static_cast<size_t>(pad)] = static_cast<double>(samples_[static_cast<size_t>(pad)].data.size());
+            pending_[static_cast<size_t>(pad)].store(false);
+        }
     }
 
     void triggerPad(int pad) {
@@ -144,6 +147,16 @@ Java_com_pd24gp_MainActivity_nativeLoadSample(
 
     gSamples[static_cast<size_t>(pad)].data = std::move(decoded);
     gSamples[static_cast<size_t>(pad)].sampleRate = sampleRate;
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_pd24gp_MainActivity_nativeClearSample(JNIEnv*, jclass, jint pad) {
+    if (pad < 0 || pad >= kPadCount) return JNI_FALSE;
+    std::lock_guard<std::mutex> lock(gStreamMutex);
+    if (streamIsRunning()) return JNI_FALSE;
+    gSamples[static_cast<size_t>(pad)].data.clear();
+    gSamples[static_cast<size_t>(pad)].sampleRate = 48000;
     return JNI_TRUE;
 }
 
