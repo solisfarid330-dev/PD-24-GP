@@ -16,14 +16,16 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.content.pm.PackageManager
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.SeekBar
+import android.text.InputType
 import android.widget.Toast
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -71,6 +73,9 @@ class MainActivity : Activity() {
     private lateinit var patternControlButton: Button
     private lateinit var writeControlButton: Button
     private lateinit var playControlButton: Button
+    private lateinit var copyControlButton: Button
+    private lateinit var tapTempoButton: Button
+    private val tapTimes = ArrayList<Long>()
     private lateinit var patternReadout: TextView
     private lateinit var tempoReadout: TextView
     private lateinit var stepReadout: TextView
@@ -155,14 +160,19 @@ class MainActivity : Activity() {
             refreshControlState(); refreshPadVisuals()
             padStatus.text = if (sequencerEditMode) "EDIT PATTERN ${currentPattern + 1} • SOUND ${selectedPad + 1}" else "SELECTED SOUND: PAD ${selectedPad + 1}"
         }
+        copyControlButton = sequencerButton("COPY") {
+            armedControl = if (armedControl == "COPY_PATTERN") null else "COPY_PATTERN"
+            refreshControlState()
+        }
         playControlButton = sequencerButton("PLAY") {
             sequencerPlaying = !sequencerPlaying
             nativeSetTempo(tempoBpm); nativeSetSequencerPlaying(sequencerPlaying)
             refreshControlState()
-            sampleStatus.text = if (sequencerPlaying) "PATTERN ${currentPattern + 1} PLAYING • 120 BPM" else "SEQUENCER STOPPED"
+            sampleStatus.text = if (sequencerPlaying) "PATTERN ${currentPattern + 1} PLAYING • ${tempoBpm} BPM" else "SEQUENCER STOPPED"
         }
         sequencerControls.addView(patternControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { rightMargin = dp(2) })
         sequencerControls.addView(writeControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+        sequencerControls.addView(copyControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         sequencerControls.addView(playControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2) })
         root.addView(sequencerControls)
 
@@ -178,26 +188,14 @@ class MainActivity : Activity() {
         tempoReadout = TextView(this).apply {
             text = "120 BPM"; textSize = 10f; typeface = Typeface.MONOSPACE
             setTextColor(Color.WHITE); gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener { showTempoEntry() }
         }
-        sequencerInfo.addView(patternReadout, LinearLayout.LayoutParams(0, dp(28), 1f))
-        sequencerInfo.addView(stepReadout, LinearLayout.LayoutParams(0, dp(28), 1f))
-        sequencerInfo.addView(tempoReadout, LinearLayout.LayoutParams(0, dp(28), 1f))
+        tapTempoButton = sequencerButton("TAP") { registerTempoTap() }
+        sequencerInfo.addView(patternReadout, LinearLayout.LayoutParams(0, dp(32), 1.15f))
+        sequencerInfo.addView(stepReadout, LinearLayout.LayoutParams(0, dp(32), 1f))
+        sequencerInfo.addView(tempoReadout, LinearLayout.LayoutParams(0, dp(32), 1f))
+        sequencerInfo.addView(tapTempoButton, LinearLayout.LayoutParams(dp(54), dp(30)))
         root.addView(sequencerInfo)
-
-        val tempoSlider = SeekBar(this).apply {
-            max = 200
-            progress = tempoBpm - 40
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    tempoBpm = progress + 40
-                    tempoReadout.text = "$tempoBpm BPM"
-                    nativeSetTempo(tempoBpm)
-                }
-                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-            })
-        }
-        root.addView(tempoSlider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)))
 
         val padGrid = GridLayout(this).apply { columnCount = 4; rowCount = 4; useDefaultMargins = false }
         for (index in 0 until 16) {
@@ -219,6 +217,10 @@ class MainActivity : Activity() {
                             patternReadout.text = "PATTERN ${String.format("%02d", currentPattern + 1)} / 16"
                             padStatus.text = "PATTERN SELECTED: ${currentPattern + 1}"
                             sampleStatus.text = "PATTERN ${currentPattern + 1} • 16 STEPS"
+                        }
+                        "COPY_PATTERN" -> {
+                            armedControl = null
+                            copyPatternTo(index)
                         }
                         "SOUND" -> {
                             selectedPad = index
@@ -322,6 +324,77 @@ class MainActivity : Activity() {
             }
             uiHandler.postDelayed(this, 50)
         }
+    }
+
+    private fun showTempoEntry() {
+        val field = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(tempoBpm.toString())
+            selectAll()
+            hint = "40–240"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("TEMPO • BPM")
+            .setMessage("Enter a tempo from 40 to 240 BPM.")
+            .setView(field)
+            .setNegativeButton("CANCEL", null)
+            .setPositiveButton("SET") { _, _ ->
+                val entered = field.text.toString().toIntOrNull()
+                if (entered == null || entered !in 40..240) {
+                    Toast.makeText(this, "Enter a value from 40 to 240 BPM", Toast.LENGTH_SHORT).show()
+                } else {
+                    tempoBpm = entered
+                    updateTempoDisplay()
+                }
+            }.show()
+    }
+
+    private fun registerTempoTap() {
+        val now = SystemClock.elapsedRealtime()
+        if (tapTimes.isNotEmpty() && now - tapTimes.last() > 2000L) tapTimes.clear()
+        tapTimes.add(now)
+        while (tapTimes.size > 5) tapTimes.removeAt(0)
+        if (tapTimes.size >= 2) {
+            val intervals = tapTimes.zipWithNext { a, b -> b - a }.filter { it in 250L..1500L }
+            if (intervals.isNotEmpty()) {
+                tempoBpm = (60000.0 / intervals.average()).toInt().coerceIn(40, 240)
+                updateTempoDisplay()
+            }
+        }
+        tapTempoButton.text = if (tapTimes.size == 1) "TAP…" else "TAP"
+    }
+
+    private fun updateTempoDisplay() {
+        tempoReadout.text = "$tempoBpm BPM"
+        nativeSetTempo(tempoBpm)
+        if (sequencerPlaying) sampleStatus.text = "PATTERN ${currentPattern + 1} PLAYING • ${tempoBpm} BPM"
+    }
+
+    private fun copyPatternTo(destination: Int) {
+        if (destination == currentPattern) {
+            sampleStatus.text = "ALREADY ON PATTERN ${destination + 1}"
+            return
+        }
+        val hasContent = patternSteps[destination].any { track -> track.any { it } }
+        val performCopy = {
+            for (track in 0 until 16) {
+                for (step in 0 until 16) {
+                    val enabled = patternSteps[currentPattern][track][step]
+                    patternSteps[destination][track][step] = enabled
+                    nativeSetStep(destination, track, step, enabled)
+                }
+            }
+            sampleStatus.text = "PATTERN ${currentPattern + 1} COPIED TO ${destination + 1}"
+            refreshPadVisuals()
+        }
+        if (hasContent) {
+            AlertDialog.Builder(this)
+                .setTitle("Overwrite pattern ${destination + 1}?")
+                .setMessage("This replaces all 16 tracks in pattern ${destination + 1} with a copy of pattern ${currentPattern + 1}.")
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("COPY") { _, _ -> performCopy() }
+                .show()
+        } else performCopy()
     }
 
     private fun chooseAudioFile() {
@@ -514,12 +587,14 @@ class MainActivity : Activity() {
             if (armedControl == "RECORD") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48)
         )
         patternControlButton.setBackgroundColor(if (armedControl == "PATTERN") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        copyControlButton.setBackgroundColor(if (armedControl == "COPY_PATTERN") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
         writeControlButton.setBackgroundColor(if (sequencerEditMode) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
         playControlButton.text = if (sequencerPlaying) "STOP" else "PLAY"
         playControlButton.setBackgroundColor(if (sequencerPlaying) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
         if (armedControl == "SOUND") sampleStatus.text = "SOUND SELECT: TAP A PAD"
         if (armedControl == "RECORD") sampleStatus.text = "RECORD: TAP A PAD TO SAMPLE"
         if (armedControl == "PATTERN") sampleStatus.text = "PATTERN SELECT: TAP A PAD (01–16)"
+        if (armedControl == "COPY_PATTERN") sampleStatus.text = "COPY PATTERN ${currentPattern + 1}: TAP DESTINATION PAD"
     }
 
     private fun updateSampleCount() {
