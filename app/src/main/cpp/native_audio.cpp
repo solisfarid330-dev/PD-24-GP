@@ -51,6 +51,8 @@ struct Voice {
     double position = 0.0;
     double startPosition = 0.0;
     double endPosition = 0.0;
+    double initialPosition = 0.0;
+    bool reverse = false;
     uint64_t age = 0;
     bool active = false;
     float filterIc1 = 0.0f;
@@ -157,7 +159,7 @@ public:
                 if (!voice.active || voice.pad < 0) continue;
                 const auto& sample = samples_[static_cast<size_t>(voice.pad)];
                 const size_t length = sample.data.size();
-                if (length == 0 || voice.position >= voice.endPosition) {
+                if (length == 0 || (voice.reverse ? voice.position < voice.startPosition : voice.position >= voice.endPosition)) {
                     voice.active = false;
                     continue;
                 }
@@ -172,9 +174,11 @@ public:
                 // starts or reaches the end of an arbitrary imported/recorded sample.
                 const double attackFrames = std::max(1.0, sample.sampleRate * 0.001);
                 const double releaseFrames = std::max(1.0, sample.sampleRate * 0.025);
-                const double remainingFrames = voice.endPosition - voice.position;
+                const double remainingFrames = voice.reverse
+                        ? voice.position - voice.startPosition : voice.endPosition - voice.position;
                 double envelope = 1.0;
-                const double elapsedFrames = voice.position - voice.startPosition;
+                const double elapsedFrames = voice.reverse
+                        ? voice.initialPosition - voice.position : voice.position - voice.startPosition;
                 if (elapsedFrames < attackFrames) {
                     const double x = std::clamp(elapsedFrames / attackFrames, 0.0, 1.0);
                     envelope *= x * x * (3.0 - 2.0 * x);
@@ -193,9 +197,10 @@ public:
                 voice.filterIc1 = 2.0f * v1 - voice.filterIc1;
                 voice.filterIc2 = 2.0f * v2 - voice.filterIc2;
                 mixed += v2 * static_cast<float>(envelope) * padGain;
-                voice.position += static_cast<double>(sample.sampleRate) /
+                const double playbackIncrement = static_cast<double>(sample.sampleRate) /
                         static_cast<double>(outputRate_) * static_cast<double>(pitchRatio);
-                if (voice.position >= static_cast<double>(length)) voice.active = false;
+                voice.position += voice.reverse ? -playbackIncrement : playbackIncrement;
+                if (voice.reverse ? voice.position < voice.startPosition : voice.position >= voice.endPosition) voice.active = false;
             }
 
             // A short fixed look-ahead lets the limiter react before a transient
@@ -261,7 +266,11 @@ private:
             selected->position = regionStart;
             selected->endPosition = regionEnd;
         }
-        selected->startPosition = selected->position;
+        selected->reverse = (gSelectedEffect.load(std::memory_order_acquire) == 15);
+        if (selected->reverse) {
+            selected->position = std::max(selected->startPosition, selected->endPosition - 1.0);
+        }
+        selected->initialPosition = selected->position;
         selected->filterIc1 = 0.0f;
         selected->filterIc2 = 0.0f;
         selected->age = ++nextVoiceAge_;
