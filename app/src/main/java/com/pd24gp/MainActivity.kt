@@ -20,11 +20,14 @@ class MainActivity : Activity() {
 
         @JvmStatic external fun nativeStart(): Boolean
         @JvmStatic external fun nativeStop()
+        @JvmStatic external fun nativeIsRunning(): Boolean
         @JvmStatic external fun nativeSampleRate(): Int
         @JvmStatic external fun nativeFramesPerBurst(): Int
     }
 
     private lateinit var audioStatus: TextView
+    private lateinit var startAudioButton: Button
+    private lateinit var stopAudioButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,15 +60,15 @@ class MainActivity : Activity() {
         root.addView(subtitle)
 
         val display = TextView(this).apply {
-            text = "READY\n\nAUDIO ENGINE FOUNDATION"
+            text = "READY"
             gravity = Gravity.CENTER
             textSize = 14f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.rgb(35, 35, 35))
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 132
-            ).apply { bottomMargin = 22 }
+                ViewGroup.LayoutParams.MATCH_PARENT, 66
+            ).apply { bottomMargin = 12 }
         }
         root.addView(display)
 
@@ -97,21 +100,59 @@ class MainActivity : Activity() {
         root.addView(padGrid)
 
         audioStatus = TextView(this).apply {
-            text = "AUDIO: STARTING…"
+            text = "AUDIO: CHECKING…"
             textSize = 11f
             setTextColor(Color.LTGRAY)
             typeface = Typeface.MONOSPACE
-            setPadding(0, 18, 0, 0)
+            setPadding(0, 12, 0, 10)
         }
         root.addView(audioStatus)
 
-        setContentView(root)
-        val started = nativeStart()
-        audioStatus.text = if (started) {
-            "AUDIO: RUNNING  •  ${nativeSampleRate()} Hz  •  BURST ${nativeFramesPerBurst()}"
-        } else {
-            "AUDIO: UNAVAILABLE ON THIS DEVICE"
+        val audioControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
         }
+
+        startAudioButton = Button(this).apply {
+            text = "START AUDIO"
+            isAllCaps = false
+            setOnClickListener {
+                val startAccepted = nativeStart()
+                refreshAudioStatus(startFailed = !startAccepted)
+            }
+        }
+        audioControls.addView(startAudioButton, LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ).apply { rightMargin = 6 })
+
+        stopAudioButton = Button(this).apply {
+            text = "STOP AUDIO"
+            isAllCaps = false
+            setOnClickListener {
+                nativeStop()
+                refreshAudioStatus()
+            }
+        }
+        audioControls.addView(stopAudioButton, LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ).apply { leftMargin = 6 })
+
+        root.addView(audioControls)
+        setContentView(root)
+
+        val startAccepted = nativeStart()
+        refreshAudioStatus(startFailed = !startAccepted)
+    }
+
+    private fun refreshAudioStatus(startFailed: Boolean = false) {
+        val running = nativeIsRunning()
+        audioStatus.text = when {
+            running -> "AUDIO: RUNNING  •  ${nativeSampleRate()} Hz  •  BURST ${nativeFramesPerBurst()}"
+            startFailed -> "AUDIO: START FAILED"
+            else -> "AUDIO: STOPPED"
+        }
+        startAudioButton.isEnabled = !running
+        stopAudioButton.isEnabled = running
     }
 
     override fun onDestroy() {
