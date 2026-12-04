@@ -40,6 +40,7 @@ public:
             steps_[static_cast<size_t>(pattern)][static_cast<size_t>(track)][static_cast<size_t>(step)].store(enabled);
     }
     void setTempo(int bpm) { tempoBpm_.store(std::max(40, std::min(240, bpm))); }
+    void setPattern(int pattern) { if (pattern >= 0 && pattern < kPatternCount) activePattern_.store(pattern); }
     void setSequencerPlaying(bool playing) { restartSequencer_.store(true); sequencerPlaying_.store(playing); }
 
     oboe::DataCallbackResult onAudioReady(
@@ -224,4 +225,9 @@ Java_com_pd24gp_MainActivity_nativeSetTempo(JNIEnv*, jclass, jint bpm) {
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetSequencerPlaying(JNIEnv*, jclass, jboolean playing) {
     if (gCallback) gCallback->setSequencerPlaying(playing == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetPattern(JNIEnv*, jclass, jint pattern) {
+    if (gCallback) gCallback->setPattern(pattern);
 }
