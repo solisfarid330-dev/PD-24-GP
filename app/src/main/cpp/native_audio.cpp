@@ -38,6 +38,8 @@ struct PadParameters {
     std::atomic<float> volume{1.0f};
     std::atomic<float> cutoffHz{20000.0f};
     std::atomic<float> resonanceQ{0.707f};
+    std::atomic<float> trimStart{0.0f};
+    std::atomic<float> trimLength{1.0f};
 };
 
 std::array<PadParameters, kPadCount> gPadParameters{};
@@ -45,6 +47,7 @@ std::array<PadParameters, kPadCount> gPadParameters{};
 struct Voice {
     int pad = -1;
     double position = 0.0;
+    double endPosition = 0.0;
     uint64_t age = 0;
     bool active = false;
     float filterIc1 = 0.0f;
@@ -131,7 +134,7 @@ public:
                 if (!voice.active || voice.pad < 0) continue;
                 const auto& sample = samples_[static_cast<size_t>(voice.pad)];
                 const size_t length = sample.data.size();
-                if (length == 0 || voice.position >= static_cast<double>(length)) {
+                if (length == 0 || voice.position >= voice.endPosition) {
                     voice.active = false;
                     continue;
                 }
@@ -146,7 +149,7 @@ public:
                 // starts or reaches the end of an arbitrary imported/recorded sample.
                 const double attackFrames = std::max(1.0, sample.sampleRate * 0.001);
                 const double releaseFrames = std::max(1.0, sample.sampleRate * 0.025);
-                const double remainingFrames = static_cast<double>(length) - voice.position;
+                const double remainingFrames = voice.endPosition - voice.position;
                 double envelope = 1.0;
                 if (voice.position < attackFrames) {
                     const double x = std::clamp(voice.position / attackFrames, 0.0, 1.0);
@@ -212,7 +215,12 @@ private:
                     [](const Voice& a, const Voice& b) { return a.age < b.age; });
         }
         selected->pad = pad;
-        selected->position = 0.0;
+        const auto& trim = gPadParameters[static_cast<size_t>(pad)];
+        const double sampleLength = static_cast<double>(samples_[static_cast<size_t>(pad)].data.size());
+        const double start = std::clamp(static_cast<double>(trim.trimStart.load(std::memory_order_relaxed)), 0.0, 0.99);
+        const double lengthFraction = std::clamp(static_cast<double>(trim.trimLength.load(std::memory_order_relaxed)), 0.01, 1.0);
+        selected->position = start * sampleLength;
+        selected->endPosition = std::min(sampleLength, selected->position + lengthFraction * sampleLength);
         selected->filterIc1 = 0.0f;
         selected->filterIc2 = 0.0f;
         selected->age = ++nextVoiceAge_;
@@ -332,6 +340,14 @@ Java_com_pd24gp_MainActivity_nativeSetPadFilter(JNIEnv*, jclass, jint pad, jfloa
     if (pad < 0 || pad >= kPadCount) return;
     gPadParameters[static_cast<size_t>(pad)].cutoffHz.store(std::clamp(cutoffHz, 20.0f, 20000.0f), std::memory_order_relaxed);
     gPadParameters[static_cast<size_t>(pad)].resonanceQ.store(std::clamp(resonanceQ, 0.5f, 10.0f), std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetPadTrim(JNIEnv*, jclass, jint pad, jfloat startFraction, jfloat lengthFraction) {
+    if (pad < 0 || pad >= kPadCount) return;
+    auto& parameters = gPadParameters[static_cast<size_t>(pad)];
+    parameters.trimStart.store(std::clamp(startFraction, 0.0f, 0.99f), std::memory_order_relaxed);
+    parameters.trimLength.store(std::clamp(lengthFraction, 0.01f, 1.0f), std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT void JNICALL
