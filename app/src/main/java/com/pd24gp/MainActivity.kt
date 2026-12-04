@@ -60,6 +60,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeSetPattern(pattern: Int)
         @JvmStatic external fun nativeSetTempo(bpm: Int)
         @JvmStatic external fun nativeSetRetriggerMode(enabled: Boolean)
+        @JvmStatic external fun nativeSetEffect(effectId: Int)
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
         @JvmStatic external fun nativeGetCurrentStep(): Int
     }
@@ -94,6 +95,8 @@ class MainActivity : Activity() {
     private lateinit var soundControlButton: Button
     private lateinit var recordControlButton: Button
     private lateinit var sliceControlButton: Button
+    private lateinit var fxControlButton: Button
+    private var selectedEffect = 0
     private var sliceMode = false
     private var lastTriggeredSlice = -1
     private lateinit var patternControlButton: Button
@@ -207,6 +210,18 @@ class MainActivity : Activity() {
         functionControls.addView(soundControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(2) })
         functionControls.addView(recordControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         functionControls.addView(sliceControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { leftMargin = dp(2) })
+        fxControlButton = Button(this).apply {
+            text = "FX"; textSize = 11f; isAllCaps = false
+            minHeight = 0; minimumHeight = 0; setPadding(dp(4), dp(2), dp(4), dp(2))
+            setOnClickListener {
+                sliceMode = false
+                armedControl = if (armedControl == "FX") null else "FX"
+                refreshControlState()
+                refreshPadVisuals()
+                sampleStatus.text = if (armedControl == "FX") "FX SELECT: TAP A NUMBERED PAD" else "FX SELECTION CANCELLED"
+            }
+        }
+        functionControls.addView(fxControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { leftMargin = dp(2) })
         root.addView(functionControls)
 
         val sequencerControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -277,6 +292,13 @@ class MainActivity : Activity() {
                 text = (index + 1).toString().padStart(2, '0') + if (index < 8) " M" else " D"
                 setOnClickListener {
                     when (armedControl) {
+                        "FX" -> {
+                            selectedEffect = index + 1
+                            nativeSetEffect(selectedEffect)
+                            armedControl = null
+                            padStatus.text = "FX SELECTED: " + selectedEffect.toString().padStart(2, '0')
+                            sampleStatus.text = if (selectedEffect == 16) "NO EFFECT • DRY SIGNAL" else "EFFECT " + selectedEffect.toString().padStart(2, '0') + " SELECTED • DSP NOT YET ENABLED"
+                        }
                         "PATTERN" -> {
                             currentPattern = index; nativeSetPattern(currentPattern); armedControl = null
                             patternReadout.text = "PATTERN ${String.format("%02d", currentPattern + 1)} / 16"
@@ -839,6 +861,7 @@ class MainActivity : Activity() {
         recordControlButton.setBackgroundColor(
             if (armedControl == "RECORD") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48)
         )
+        fxControlButton.setBackgroundColor(if (armedControl == "FX") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
         sliceControlButton.text = if (sliceMode) "EXIT SLICE" else "SLICE"
         sliceControlButton.setBackgroundColor(if (sliceMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
         sliceControlButton.isEnabled = sliceMode || selectedPad >= 8
@@ -848,6 +871,7 @@ class MainActivity : Activity() {
         writeControlButton.setBackgroundColor(if (sequencerEditMode) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
         playControlButton.text = if (sequencerPlaying) "STOP" else "PLAY"
         playControlButton.setBackgroundColor(if (sequencerPlaying) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        if (armedControl == "FX") sampleStatus.text = "FX SELECT: TAP A NUMBERED PAD"
         if (armedControl == "SOUND") sampleStatus.text = "SOUND SELECT: TAP A PAD"
         if (armedControl == "RECORD") sampleStatus.text = "RECORD: TAP A PAD TO SAMPLE"
         if (armedControl == "PATTERN") sampleStatus.text = "PATTERN SELECT: TAP A PAD (01–16)"
