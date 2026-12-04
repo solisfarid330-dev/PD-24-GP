@@ -56,7 +56,11 @@ class MainActivity : Activity() {
     private lateinit var micButton: Button
     private lateinit var clearButton: Button
     private val loadedPads = BooleanArray(16)
+    private val padButtons = arrayOfNulls<Button>(16)
     private var selectedPad = 0
+    private var armedControl: String? = null
+    private lateinit var soundControlButton: Button
+    private lateinit var recordControlButton: Button
     private val decoderExecutor = Executors.newSingleThreadExecutor()
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -88,6 +92,35 @@ class MainActivity : Activity() {
                 .apply { bottomMargin = dp(8) }
         })
 
+        val functionControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        soundControlButton = Button(this).apply {
+            text = "SOUND"; textSize = 11f; isAllCaps = false
+            minHeight = 0; minimumHeight = 0; setPadding(dp(4), dp(2), dp(4), dp(2))
+            setOnClickListener {
+                if (armedControl == "RECORD") {
+                    armedControl = null
+                    confirmClearSelectedPad()
+                } else {
+                    armedControl = if (armedControl == "SOUND") null else "SOUND"
+                    refreshControlState()
+                }
+            }
+        }
+        recordControlButton = Button(this).apply {
+            text = "REC"; textSize = 11f; isAllCaps = false
+            minHeight = 0; minimumHeight = 0; setPadding(dp(4), dp(2), dp(4), dp(2))
+            setOnClickListener {
+                armedControl = if (armedControl == "RECORD") null else "RECORD"
+                refreshControlState()
+            }
+        }
+        functionControls.addView(soundControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(3) })
+        functionControls.addView(recordControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { leftMargin = dp(3) })
+        root.addView(functionControls)
+
         val padGrid = GridLayout(this).apply { columnCount = 4; rowCount = 4; useDefaultMargins = false }
         for (index in 0 until 16) {
             val pad = Button(this).apply {
@@ -101,17 +134,36 @@ class MainActivity : Activity() {
                     rowSpec = GridLayout.spec(GridLayout.UNDEFINED)
                     setMargins(dp(3), dp(3), dp(3), dp(3))
                 }
+                text = (index + 1).toString().padStart(2, '0') + if (index < 8) " M" else " D"
                 setOnClickListener {
                     selectedPad = index
-                    padStatus.text = "SELECTED PAD: ${(index + 1).toString().padStart(2, '0')}"
-                    if (loadedPads[index]) {
-                        nativeTriggerPad(index)
-                        sampleStatus.text = "PLAYING PAD ${index + 1}"
-                    } else {
-                        sampleStatus.text = "EMPTY PAD"
+                    when (armedControl) {
+                        "SOUND" -> {
+                            armedControl = null
+                            padStatus.text = "SOUND SELECTED: PAD ${index + 1}"
+                            sampleStatus.text = if (loadedPads[index]) "READY TO PLAY" else "EMPTY PAD"
+                        }
+                        "RECORD" -> {
+                            armedControl = null
+                            padStatus.text = "RECORD TARGET: PAD ${index + 1}"
+                            refreshControlState()
+                            beginMicrophoneSampling()
+                        }
+                        else -> {
+                            padStatus.text = "PLAYING PAD: ${index + 1}"
+                            if (loadedPads[index]) {
+                                nativeTriggerPad(index)
+                                sampleStatus.text = "PLAYING PAD ${index + 1}"
+                            } else {
+                                sampleStatus.text = "EMPTY PAD"
+                            }
+                        }
                     }
+                    refreshPadVisuals()
+                    refreshControlState()
                 }
             }
+            padButtons[index] = pad
             padGrid.addView(pad)
         }
         root.addView(padGrid)
@@ -329,9 +381,34 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun refreshPadVisuals() {
+        for (index in 0 until 16) {
+            padButtons[index]?.apply {
+                text = (index + 1).toString().padStart(2, '0') +
+                    if (index < 8) " M" else " D"
+                setBackgroundColor(
+                    if (index == selectedPad) Color.rgb(82, 82, 82)
+                    else Color.rgb(48, 48, 48)
+                )
+            }
+        }
+    }
+
+    private fun refreshControlState() {
+        soundControlButton.setBackgroundColor(
+            if (armedControl == "SOUND") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48)
+        )
+        recordControlButton.setBackgroundColor(
+            if (armedControl == "RECORD") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48)
+        )
+        if (armedControl == "SOUND") sampleStatus.text = "SOUND SELECT: TAP A PAD"
+        if (armedControl == "RECORD") sampleStatus.text = "RECORD: TAP A PAD TO SAMPLE"
+    }
+
     private fun updateSampleCount() {
         val count = loadedPads.count { it }
         sampleStatus.text = "$count / 16 PADS READY  •  8 MELODIC / 8 DRUM"
+        refreshPadVisuals()
     }
 
     // Original offline PCM buffers form the starter sample bank.
