@@ -59,6 +59,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeSetStep(pattern: Int, track: Int, step: Int, enabled: Boolean)
         @JvmStatic external fun nativeSetPattern(pattern: Int)
         @JvmStatic external fun nativeSetTempo(bpm: Int)
+        @JvmStatic external fun nativeSetRetriggerMode(enabled: Boolean)
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
         @JvmStatic external fun nativeGetCurrentStep(): Int
     }
@@ -133,6 +134,11 @@ class MainActivity : Activity() {
             setTextColor(Color.LTGRAY); letterSpacing = 0.16f
             setPadding(0, 0, 0, dp(4))
         })
+        root.addView(Button(this).apply {
+            text = "SETTINGS"; textSize = 10f; isAllCaps = false
+            minHeight = 0; minimumHeight = 0; setPadding(dp(4), 0, dp(4), 0)
+            setOnClickListener { showPlaybackSettings() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32)).apply { bottomMargin = dp(4) })
         root.addView(TextView(this).apply {
             text = "SAMPLE DECK"; gravity = Gravity.CENTER; textSize = 14f
             typeface = Typeface.MONOSPACE; setTextColor(Color.WHITE)
@@ -487,11 +493,28 @@ class MainActivity : Activity() {
         setContentView(root)
 
         loadStarterBank()
+        nativeSetRetriggerMode(getSharedPreferences("pd24_settings", MODE_PRIVATE).getBoolean("retrigger_mode", false))
         refreshToneControls()
         val started = nativeStart()
         refreshAudioStatus(!started)
         updateSampleCount()
         uiHandler.post(stepIndicatorUpdater)
+    }
+
+    private fun showPlaybackSettings() {
+        val preferences = getSharedPreferences("pd24_settings", MODE_PRIVATE)
+        val retrigger = preferences.getBoolean("retrigger_mode", false)
+        AlertDialog.Builder(this)
+            .setTitle("SAME-PAD PLAYBACK")
+            .setSingleChoiceItems(arrayOf("OVERLAP  •  Stack repeated hits", "RETRIGGER  •  Cut off and restart"), if (retrigger) 1 else 0) { dialog, which ->
+                val enabled = which == 1
+                preferences.edit().putBoolean("retrigger_mode", enabled).apply()
+                nativeSetRetriggerMode(enabled)
+                sampleStatus.text = if (enabled) "PLAYBACK: RETRIGGER" else "PLAYBACK: OVERLAP"
+                dialog.dismiss()
+            }
+            .setNegativeButton("CLOSE", null)
+            .show()
     }
 
     private val stepIndicatorUpdater = object : Runnable {
