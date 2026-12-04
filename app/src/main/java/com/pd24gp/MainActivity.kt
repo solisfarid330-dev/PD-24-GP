@@ -396,6 +396,7 @@ class MainActivity : Activity() {
         }
         pitchSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
                 if (filterMode) {
                     val cutoff = (20.0 * Math.pow(1000.0, progress / 1000.0)).toFloat()
                     padFilterCutoff[selectedPad] = cutoff
@@ -416,6 +417,7 @@ class MainActivity : Activity() {
         })
         volumeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
                 if (filterMode) {
                     val resonance = 0.5f + progress / 100f
                     padFilterResonance[selectedPad] = resonance
