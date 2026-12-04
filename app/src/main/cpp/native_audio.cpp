@@ -18,7 +18,6 @@ constexpr int kPatternCount = 16;
 constexpr int kStepCount = 16;
 constexpr int kVoiceCount = 32;
 constexpr float kLimiterThreshold = 0.90f;
-constexpr float kLimiterAttack = 0.35f;
 constexpr float kLimiterRelease = 0.0015f;
 
 using StepMatrix = std::array<std::array<std::array<std::atomic<bool>, kStepCount>, kPadCount>, kPatternCount>;
@@ -51,6 +50,8 @@ public:
         for (auto& count : observedTriggers_) count = 0;
         nextVoiceAge_ = 0;
         limiterGain_ = 1.0f;
+        delayLine_.fill(0.0f);
+        delayWriteIndex_ = 0;
     }
 
     void triggerPad(int pad) {
@@ -116,20 +117,44 @@ public:
                 const size_t index = static_cast<size_t>(voice.position);
                 const size_t next = std::min(index + 1, length - 1);
                 const float fraction = static_cast<float>(voice.position - static_cast<double>(index));
-                mixed += sample.data[index] +
+                const float rawSample = sample.data[index] +
                         (sample.data[next] - sample.data[index]) * fraction;
+
+                // Short per-voice attack/release ramps prevent clicks when a voice
+                // starts or reaches the end of an arbitrary imported/recorded sample.
+                const double attackFrames = std::max(1.0, sample.sampleRate * 0.001);
+                const double releaseFrames = std::max(1.0, sample.sampleRate * 0.025);
+                const double remainingFrames = static_cast<double>(length) - voice.position;
+                double envelope = 1.0;
+                if (voice.position < attackFrames) {
+                    const double x = std::clamp(voice.position / attackFrames, 0.0, 1.0);
+                    envelope *= x * x * (3.0 - 2.0 * x);
+                }
+                if (remainingFrames < releaseFrames) {
+                    const double x = std::clamp(remainingFrames / releaseFrames, 0.0, 1.0);
+                    envelope *= x * x * (3.0 - 2.0 * x);
+                }
+                mixed += rawSample * static_cast<float>(envelope);
                 voice.position += static_cast<double>(sample.sampleRate) /
                         static_cast<double>(outputRate_);
                 if (voice.position >= static_cast<double>(length)) voice.active = false;
             }
 
-            // Fast attack / slower release gain control prevents overload without hard clipping.
-            const float peak = std::abs(mixed);
+            // A short fixed look-ahead lets the limiter react before a transient
+            // reaches the output, avoiding the crunchy overshoot of a reactive clamp.
+            const int lookaheadFrames = std::max(1, std::min(512, outputRate_ / 200));
+            delayLine_[static_cast<size_t>(delayWriteIndex_)] = mixed;
+            float peak = 0.0f;
+            for (int i = 0; i < lookaheadFrames; ++i) {
+                peak = std::max(peak, std::abs(delayLine_[static_cast<size_t>(i)]));
+            }
             const float targetGain = peak > kLimiterThreshold ? kLimiterThreshold / peak : 1.0f;
-            const float coefficient = targetGain < limiterGain_ ? kLimiterAttack : kLimiterRelease;
-            limiterGain_ += (targetGain - limiterGain_) * coefficient;
-            float outputSample = mixed * limiterGain_;
-            outputSample = std::max(-1.0f, std::min(1.0f, outputSample));
+            if (targetGain < limiterGain_) limiterGain_ = targetGain;
+            else limiterGain_ += (targetGain - limiterGain_) * kLimiterRelease;
+
+            const int delayedIndex = (delayWriteIndex_ + 1) % lookaheadFrames;
+            const float outputSample = delayLine_[static_cast<size_t>(delayedIndex)] * limiterGain_;
+            delayWriteIndex_ = (delayWriteIndex_ + 1) % lookaheadFrames;
             output[frame * 2] = outputSample;
             output[frame * 2 + 1] = outputSample;
         }
@@ -168,6 +193,8 @@ private:
     double framesUntilNextStep_ = 0.0;
     uint64_t nextVoiceAge_ = 0;
     float limiterGain_ = 1.0f;
+    std::array<float, 512> delayLine_{};
+    int delayWriteIndex_ = 0;
 };
 
 std::array<Sample, kPadCount> gSamples{};
