@@ -266,6 +266,7 @@ private:
             selected->position = regionStart;
             selected->endPosition = regionEnd;
         }
+        selected->startPosition = selected->position;
         selected->reverse = (gSelectedEffect.load(std::memory_order_acquire) == 15);
         if (selected->reverse) {
             selected->position = std::max(selected->startPosition, selected->endPosition - 1.0);
