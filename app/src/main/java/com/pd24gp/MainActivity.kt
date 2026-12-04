@@ -20,6 +20,7 @@ class MainActivity : Activity() {
 
         @JvmStatic external fun nativeStart(): Boolean
         @JvmStatic external fun nativeStop()
+        @JvmStatic external fun nativeTriggerPad(pad: Int)
         @JvmStatic external fun nativeIsRunning(): Boolean
         @JvmStatic external fun nativeSampleRate(): Int
         @JvmStatic external fun nativeFramesPerBurst(): Int
@@ -28,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var audioStatus: TextView
     private lateinit var startAudioButton: Button
     private lateinit var stopAudioButton: Button
+    private lateinit var padStatus: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,12 +94,22 @@ class MainActivity : Activity() {
                     setMargins(4, 4, 4, 4)
                 }
                 setOnClickListener {
-                    // Pad triggering will be connected when the sampler voice engine is implemented.
+                    nativeTriggerPad(index - 1)
+                    padStatus.text = "LAST PAD: ${index.toString().padStart(2, '0')}  •  TEST SAMPLE"
                 }
             }
             padGrid.addView(pad)
         }
         root.addView(padGrid)
+
+        padStatus = TextView(this).apply {
+            text = "LAST PAD: --  •  TAP A PAD TO PLAY"
+            textSize = 11f
+            setTextColor(Color.LTGRAY)
+            typeface = Typeface.MONOSPACE
+            setPadding(0, 8, 0, 2)
+        }
+        root.addView(padStatus)
 
         audioStatus = TextView(this).apply {
             text = "AUDIO: CHECKING…"
@@ -147,7 +159,7 @@ class MainActivity : Activity() {
     private fun refreshAudioStatus(startFailed: Boolean = false) {
         val running = nativeIsRunning()
         audioStatus.text = when {
-            running -> "AUDIO: RUNNING  •  ${nativeSampleRate()} Hz  •  BURST ${nativeFramesPerBurst()}"
+            running -> "AUDIO: RUNNING  •  ${nativeSampleRate()} Hz  •  BURST ${nativeFramesPerBurst()}  •  SAMPLE LOADED"
             startFailed -> "AUDIO: START FAILED"
             else -> "AUDIO: STOPPED"
         }
