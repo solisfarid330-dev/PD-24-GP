@@ -63,6 +63,10 @@ public:
         for (auto& voice : voices_) voice = Voice{};
         for (auto& count : pendingTriggers_) count.store(0);
         for (auto& count : observedTriggers_) count = 0;
+        for (auto& padCounts : pendingSliceTriggers_) {
+            for (auto& count : padCounts) count.store(0);
+        }
+        for (auto& padCounts : observedSliceTriggers_) padCounts.fill(0);
         for (auto& coefficients : filterCoefficients_) coefficients = FilterCoefficients{};
         nextVoiceAge_ = 0;
         limiterGain_ = 1.0f;
@@ -73,6 +77,14 @@ public:
     void triggerPad(int pad) {
         if (pad >= 0 && pad < kPadCount) {
             pendingTriggers_[static_cast<size_t>(pad)].fetch_add(1, std::memory_order_release);
+        }
+    }
+
+    void triggerSlice(int pad, int sliceIndex, int sliceCount) {
+        if (pad >= 0 && pad < kPadCount && sliceCount > 0 &&
+                sliceIndex >= 0 && sliceIndex < sliceCount && sliceCount <= kStepCount) {
+            pendingSliceTriggers_[static_cast<size_t>(pad)][static_cast<size_t>(sliceIndex)]
+                    .fetch_add(1, std::memory_order_release);
         }
     }
 
@@ -95,6 +107,13 @@ public:
             uint32_t difference = requested - observedTriggers_[index];
             observedTriggers_[index] = requested;
             while (difference-- > 0) startVoice(pad);
+            for (int slice = 0; slice < kStepCount; ++slice) {
+                const uint32_t requestedSlices = pendingSliceTriggers_[index][static_cast<size_t>(slice)]
+                        .load(std::memory_order_acquire);
+                uint32_t sliceDifference = requestedSlices - observedSliceTriggers_[index][static_cast<size_t>(slice)];
+                observedSliceTriggers_[index][static_cast<size_t>(slice)] = requestedSlices;
+                while (sliceDifference-- > 0) startVoice(pad, slice, kStepCount);
+            }
         }
 
         if (gRestartSequencer.exchange(false)) {
@@ -200,7 +219,7 @@ public:
 private:
     struct FilterCoefficients { float a1 = 1.0f; float a2 = 0.0f; float a3 = 0.0f; };
 
-    void startVoice(int pad) {
+    void startVoice(int pad, int sliceIndex = -1, int sliceCount = 1) {
         if (pad < 0 || pad >= kPadCount || samples_[static_cast<size_t>(pad)].data.empty()) return;
 
         Voice* selected = nullptr;
@@ -221,9 +240,18 @@ private:
         const double sampleLength = static_cast<double>(samples_[static_cast<size_t>(pad)].data.size());
         const double start = std::clamp(static_cast<double>(trim.trimStart.load(std::memory_order_relaxed)), 0.0, 0.99);
         const double lengthFraction = std::clamp(static_cast<double>(trim.trimLength.load(std::memory_order_relaxed)), 0.01, 1.0);
-        selected->position = start * sampleLength;
+        const double regionStart = start * sampleLength;
+        const double regionEnd = std::min(sampleLength, regionStart + lengthFraction * sampleLength);
+        if (sliceIndex >= 0 && sliceCount > 0) {
+            const double sliceLength = (regionEnd - regionStart) / static_cast<double>(sliceCount);
+            selected->position = regionStart + sliceLength * static_cast<double>(sliceIndex);
+            selected->endPosition = (sliceIndex == sliceCount - 1)
+                    ? regionEnd : regionStart + sliceLength * static_cast<double>(sliceIndex + 1);
+        } else {
+            selected->position = regionStart;
+            selected->endPosition = regionEnd;
+        }
         selected->startPosition = selected->position;
-        selected->endPosition = std::min(sampleLength, selected->position + lengthFraction * sampleLength);
         selected->filterIc1 = 0.0f;
         selected->filterIc2 = 0.0f;
         selected->age = ++nextVoiceAge_;
@@ -233,6 +261,8 @@ private:
     std::array<Sample, kPadCount> samples_{};
     std::array<std::atomic<uint32_t>, kPadCount> pendingTriggers_{};
     std::array<uint32_t, kPadCount> observedTriggers_{};
+    std::array<std::array<std::atomic<uint32_t>, kStepCount>, kPadCount> pendingSliceTriggers_{};
+    std::array<std::array<uint32_t, kStepCount>, kPadCount> observedSliceTriggers_{};
     std::array<Voice, kVoiceCount> voices_{};
     std::array<FilterCoefficients, kPadCount> filterCoefficients_{};
     int32_t outputRate_ = 48000;
@@ -356,6 +386,11 @@ Java_com_pd24gp_MainActivity_nativeSetPadTrim(JNIEnv*, jclass, jint pad, jfloat 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeTriggerPad(JNIEnv*, jclass, jint pad) {
     if (gCallback && streamIsRunning()) gCallback->triggerPad(pad);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeTriggerSlice(JNIEnv*, jclass, jint pad, jint sliceIndex, jint sliceCount) {
+    if (gCallback && streamIsRunning()) gCallback->triggerSlice(pad, sliceIndex, sliceCount);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
