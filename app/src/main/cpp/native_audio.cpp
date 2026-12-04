@@ -16,6 +16,13 @@ constexpr int kPadCount = 16;
 constexpr int kPatternCount = 16;
 constexpr int kStepCount = 16;
 
+using StepMatrix = std::array<std::array<std::array<std::atomic<bool>, kStepCount>, kPadCount>, kPatternCount>;
+StepMatrix gSteps{};
+std::atomic<int> gTempoBpm{120};
+std::atomic<int> gActivePattern{0};
+std::atomic<bool> gSequencerPlaying{false};
+std::atomic<bool> gRestartSequencer{true};
+
 struct Sample {
     std::vector<float> data;
     int32_t sampleRate = 48000;
@@ -37,11 +44,11 @@ public:
     }
     void setStep(int pattern, int track, int step, bool enabled) {
         if (pattern >= 0 && pattern < kPatternCount && track >= 0 && track < kPadCount && step >= 0 && step < kStepCount)
-            steps_[static_cast<size_t>(pattern)][static_cast<size_t>(track)][static_cast<size_t>(step)].store(enabled);
+            gSteps[static_cast<size_t>(pattern)][static_cast<size_t>(track)][static_cast<size_t>(step)].store(enabled);
     }
-    void setTempo(int bpm) { tempoBpm_.store(std::max(40, std::min(240, bpm))); }
-    void setPattern(int pattern) { if (pattern >= 0 && pattern < kPatternCount) activePattern_.store(pattern); }
-    void setSequencerPlaying(bool playing) { restartSequencer_.store(true); sequencerPlaying_.store(playing); }
+    void setTempo(int bpm) { gTempoBpm.store(std::max(40, std::min(240, bpm))); }
+    void setPattern(int pattern) { if (pattern >= 0 && pattern < kPatternCount) gActivePattern.store(pattern); }
+    void setSequencerPlaying(bool playing) { gRestartSequencer.store(true); gSequencerPlaying.store(playing); }
 
     oboe::DataCallbackResult onAudioReady(
             oboe::AudioStream*, void* audioData, int32_t numFrames) override {
@@ -54,14 +61,14 @@ public:
             }
         }
 
-        if (restartSequencer_.exchange(false)) { currentStep_ = 0; framesUntilNextStep_ = 0.0; }
-        const bool sequencerActive = sequencerPlaying_.load();
-        const int activePattern = activePattern_.load();
-        const double framesPerStep = static_cast<double>(outputRate_) * 60.0 / (static_cast<double>(tempoBpm_.load()) * 4.0);
+        if (gRestartSequencer.exchange(false)) { currentStep_ = 0; framesUntilNextStep_ = 0.0; }
+        const bool sequencerActive = gSequencerPlaying.load();
+        const int activePattern = gActivePattern.load();
+        const double framesPerStep = static_cast<double>(outputRate_) * 60.0 / (static_cast<double>(gTempoBpm.load()) * 4.0);
         for (int32_t frame = 0; frame < numFrames; ++frame) {
             if (sequencerActive && framesUntilNextStep_ <= 0.0) {
                 for (int pad = 0; pad < kPadCount; ++pad) {
-                    if (steps_[static_cast<size_t>(activePattern)][static_cast<size_t>(pad)][static_cast<size_t>(currentStep_)].load()) {
+                    if (gSteps[static_cast<size_t>(activePattern)][static_cast<size_t>(pad)][static_cast<size_t>(currentStep_)].load()) {
                         positions_[static_cast<size_t>(pad)] = 0.0;
                         pending_[static_cast<size_t>(pad)].store(false);
                     }
@@ -97,11 +104,6 @@ private:
     std::array<std::atomic<bool>, kPadCount> pending_{};
     std::array<double, kPadCount> positions_{};
     int32_t outputRate_ = 48000;
-    std::array<std::array<std::array<std::atomic<bool>, kStepCount>, kPadCount>, kPatternCount> steps_{};
-    std::atomic<int> tempoBpm_{120};
-    std::atomic<bool> sequencerPlaying_{false};
-    std::atomic<bool> restartSequencer_{true};
-    std::atomic<int> activePattern_{0};
     int currentStep_ = 0;
     double framesUntilNextStep_ = 0.0;
 };
