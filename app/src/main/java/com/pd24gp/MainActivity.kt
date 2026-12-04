@@ -40,7 +40,7 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 28, 20, 20)
+            setPadding(16, 20, 16, 16)
         }
 
         val title = TextView(this).apply {
@@ -57,7 +57,7 @@ class MainActivity : Activity() {
             textSize = 10f
             setTextColor(Color.LTGRAY)
             letterSpacing = 0.16f
-            setPadding(0, 3, 0, 22)
+            setPadding(0, 3, 0, 16)
         }
         root.addView(subtitle)
 
@@ -69,26 +69,28 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.rgb(35, 35, 35))
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 66
-            ).apply { bottomMargin = 12 }
+                ViewGroup.LayoutParams.MATCH_PARENT, 58
+            ).apply { bottomMargin = 8 }
         }
         root.addView(display)
 
         val padGrid = GridLayout(this).apply {
             columnCount = 4
             rowCount = 4
-            useDefaultMargins = true
+            useDefaultMargins = false
         }
         for (index in 1..16) {
             val pad = Button(this).apply {
                 text = index.toString().padStart(2, '0')
-                textSize = 16f
+                textSize = 19f
                 setTextColor(Color.WHITE)
                 setBackgroundColor(Color.rgb(48, 48, 48))
                 isAllCaps = false
+                minHeight = 0
+                minimumHeight = 0
                 layoutParams = GridLayout.LayoutParams().apply {
                     width = 0
-                    height = 76
+                    height = 92
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                     rowSpec = GridLayout.spec(GridLayout.UNDEFINED)
                     setMargins(4, 4, 4, 4)
@@ -107,7 +109,7 @@ class MainActivity : Activity() {
             textSize = 11f
             setTextColor(Color.LTGRAY)
             typeface = Typeface.MONOSPACE
-            setPadding(0, 8, 0, 2)
+            setPadding(0, 6, 0, 0)
         }
         root.addView(padStatus)
 
@@ -116,7 +118,7 @@ class MainActivity : Activity() {
             textSize = 11f
             setTextColor(Color.LTGRAY)
             typeface = Typeface.MONOSPACE
-            setPadding(0, 12, 0, 10)
+            setPadding(0, 8, 0, 6)
         }
         root.addView(audioStatus)
 
