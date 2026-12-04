@@ -25,7 +25,9 @@ import android.widget.EditText
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.SeekBar
 import android.text.InputType
+import java.util.Locale
 import android.widget.Toast
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -45,6 +47,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeStart(): Boolean
         @JvmStatic external fun nativeStop()
         @JvmStatic external fun nativeTriggerPad(pad: Int)
+        @JvmStatic external fun nativeSetPadTone(pad: Int, pitchSemitones: Float, volume: Float)
         @JvmStatic external fun nativeLoadSample(pad: Int, samples: FloatArray, sampleRate: Int): Boolean
         @JvmStatic external fun nativeClearSample(pad: Int): Boolean
         @JvmStatic external fun nativeIsRunning(): Boolean
@@ -65,6 +68,13 @@ class MainActivity : Activity() {
     private lateinit var importButton: Button
     private lateinit var micButton: Button
     private val loadedPads = BooleanArray(16)
+    private val padPitchSemitones = FloatArray(16)
+    private val padVolume = IntArray(16) { 100 }
+    private lateinit var pitchSlider: SeekBar
+    private lateinit var volumeSlider: SeekBar
+    private lateinit var pitchValue: TextView
+    private lateinit var volumeValue: TextView
+    private lateinit var toneTitle: TextView
     private val padButtons = arrayOfNulls<Button>(16)
     private var selectedPad = 0
     private var armedControl: String? = null
@@ -252,6 +262,7 @@ class MainActivity : Activity() {
                         }
                     }
                     refreshPadVisuals()
+                    refreshToneControls()
                     refreshControlState()
                 }
             }
@@ -259,6 +270,78 @@ class MainActivity : Activity() {
             padGrid.addView(pad)
         }
         root.addView(padGrid)
+
+        val tonePanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(3), dp(6), dp(3))
+            setBackgroundColor(Color.rgb(29, 29, 29))
+        }
+        toneTitle = TextView(this).apply {
+            text = "TONE  /  SOUND 01"
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        tonePanel.addView(toneTitle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
+
+        fun toneRow(label: String, slider: SeekBar, value: TextView): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@MainActivity).apply {
+                    text = label
+                    textSize = 10f
+                    typeface = Typeface.MONOSPACE
+                    setTextColor(Color.LTGRAY)
+                }, LinearLayout.LayoutParams(dp(66), dp(30)))
+                addView(slider, LinearLayout.LayoutParams(0, dp(30), 1f))
+                addView(value, LinearLayout.LayoutParams(dp(58), dp(30)))
+            }
+        }
+        pitchSlider = SeekBar(this).apply {
+            max = 240
+            progress = 120
+        }
+        pitchValue = TextView(this).apply {
+            text = "+0.0 st"
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+        volumeSlider = SeekBar(this).apply {
+            max = 100
+            progress = 100
+        }
+        volumeValue = TextView(this).apply {
+            text = "100%"
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+        pitchSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                padPitchSemitones[selectedPad] = (progress - 120) / 10f
+                pitchValue.text = String.format(Locale.US, "%+.1f st", padPitchSemitones[selectedPad])
+                nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], padVolume[selectedPad] / 100f)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        volumeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                padVolume[selectedPad] = progress
+                volumeValue.text = "$progress%"
+                nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], progress / 100f)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        tonePanel.addView(toneRow("A  PITCH", pitchSlider, pitchValue))
+        tonePanel.addView(toneRow("B  VOLUME", volumeSlider, volumeValue))
+        root.addView(tonePanel)
 
         padStatus = TextView(this).apply {
             text = "SELECTED PAD: 01"; textSize = 11f; setTextColor(Color.LTGRAY)
@@ -307,6 +390,7 @@ class MainActivity : Activity() {
         setContentView(root)
 
         loadStarterBank()
+        refreshToneControls()
         val started = nativeStart()
         refreshAudioStatus(!started)
         updateSampleCount()
@@ -577,6 +661,16 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun refreshToneControls() {
+        toneTitle.text = "TONE  /  SOUND ${String.format(Locale.US, "%02d", selectedPad + 1)}"
+        val pitchProgress = (padPitchSemitones[selectedPad] * 10f + 120f).toInt().coerceIn(0, 240)
+        if (pitchSlider.progress != pitchProgress) pitchSlider.progress = pitchProgress
+        if (volumeSlider.progress != padVolume[selectedPad]) volumeSlider.progress = padVolume[selectedPad]
+        pitchValue.text = String.format(Locale.US, "%+.1f st", padPitchSemitones[selectedPad])
+        volumeValue.text = "${padVolume[selectedPad]}%"
+        nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], padVolume[selectedPad] / 100f)
     }
 
     private fun refreshControlState() {
