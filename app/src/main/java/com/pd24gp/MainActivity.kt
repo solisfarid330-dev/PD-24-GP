@@ -294,10 +294,15 @@ class MainActivity : Activity() {
                     when (armedControl) {
                         "FX" -> {
                             selectedEffect = index + 1
-                            nativeSetEffect(selectedEffect)
+                            // UI key 16 is the explicit dry/no-effect command (native ID 0).
+                            nativeSetEffect(if (selectedEffect == 16) 0 else selectedEffect)
                             armedControl = null
                             padStatus.text = "FX SELECTED: " + selectedEffect.toString().padStart(2, '0')
-                            sampleStatus.text = if (selectedEffect == 16) "NO EFFECT • DRY SIGNAL" else "EFFECT " + selectedEffect.toString().padStart(2, '0') + " SELECTED • DSP NOT YET ENABLED"
+                            sampleStatus.text = when (selectedEffect) {
+                                16 -> "NO EFFECT • DRY SIGNAL"
+                                15 -> "REVERSE • APPLIES TO THE NEXT PAD HIT"
+                                else -> "EFFECT " + selectedEffect.toString().padStart(2, '0') + " • NOT IMPLEMENTED YET"
+                            }
                         }
                         "PATTERN" -> {
                             currentPattern = index; nativeSetPattern(currentPattern); armedControl = null
