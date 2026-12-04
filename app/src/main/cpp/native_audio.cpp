@@ -36,6 +36,8 @@ struct Sample {
 struct PadParameters {
     std::atomic<float> pitchRatio{1.0f};
     std::atomic<float> volume{1.0f};
+    std::atomic<float> cutoffHz{20000.0f};
+    std::atomic<float> resonanceQ{0.707f};
 };
 
 std::array<PadParameters, kPadCount> gPadParameters{};
@@ -45,6 +47,8 @@ struct Voice {
     double position = 0.0;
     uint64_t age = 0;
     bool active = false;
+    float filterIc1 = 0.0f;
+    float filterIc2 = 0.0f;
 };
 
 class SamplerCallback final : public oboe::AudioStreamDataCallback {
@@ -55,6 +59,7 @@ public:
         for (auto& voice : voices_) voice = Voice{};
         for (auto& count : pendingTriggers_) count.store(0);
         for (auto& count : observedTriggers_) count = 0;
+        for (auto& coefficients : filterCoefficients_) coefficients = FilterCoefficients{};
         nextVoiceAge_ = 0;
         limiterGain_ = 1.0f;
         delayLine_.fill(0.0f);
@@ -91,6 +96,16 @@ public:
         if (gRestartSequencer.exchange(false)) {
             currentStep_ = 0;
             framesUntilNextStep_ = 0.0;
+        }
+        // Update filter coefficients once per audio block, not per sample.
+        for (int pad = 0; pad < kPadCount; ++pad) {
+            const auto& parameters = gPadParameters[static_cast<size_t>(pad)];
+            const float cutoff = std::clamp(parameters.cutoffHz.load(std::memory_order_relaxed), 20.0f, outputRate_ * 0.45f);
+            const float q = std::clamp(parameters.resonanceQ.load(std::memory_order_relaxed), 0.5f, 10.0f);
+            const float g = std::tan(3.14159265358979323846f * cutoff / static_cast<float>(outputRate_));
+            const float k = 1.0f / q;
+            const float a1 = 1.0f / (1.0f + g * (g + k));
+            filterCoefficients_[static_cast<size_t>(pad)] = FilterCoefficients{a1, g * a1, g * g * a1};
         }
         const bool sequencerActive = gSequencerPlaying.load();
         const int activePattern = gActivePattern.load();
@@ -144,7 +159,13 @@ public:
                 const auto& padParameters = gPadParameters[static_cast<size_t>(voice.pad)];
                 const float padGain = padParameters.volume.load(std::memory_order_relaxed);
                 const float pitchRatio = padParameters.pitchRatio.load(std::memory_order_relaxed);
-                mixed += rawSample * static_cast<float>(envelope) * padGain;
+                const auto& coefficients = filterCoefficients_[static_cast<size_t>(voice.pad)];
+                const float v3 = rawSample - voice.filterIc2;
+                const float v1 = coefficients.a1 * voice.filterIc1 + coefficients.a2 * v3;
+                const float v2 = voice.filterIc2 + coefficients.a2 * voice.filterIc1 + coefficients.a3 * v3;
+                voice.filterIc1 = 2.0f * v1 - voice.filterIc1;
+                voice.filterIc2 = 2.0f * v2 - voice.filterIc2;
+                mixed += v2 * static_cast<float>(envelope) * padGain;
                 voice.position += static_cast<double>(sample.sampleRate) /
                         static_cast<double>(outputRate_) * static_cast<double>(pitchRatio);
                 if (voice.position >= static_cast<double>(length)) voice.active = false;
@@ -172,6 +193,8 @@ public:
     }
 
 private:
+    struct FilterCoefficients { float a1 = 1.0f; float a2 = 0.0f; float a3 = 0.0f; };
+
     void startVoice(int pad) {
         if (pad < 0 || pad >= kPadCount || samples_[static_cast<size_t>(pad)].data.empty()) return;
 
@@ -190,6 +213,8 @@ private:
         }
         selected->pad = pad;
         selected->position = 0.0;
+        selected->filterIc1 = 0.0f;
+        selected->filterIc2 = 0.0f;
         selected->age = ++nextVoiceAge_;
         selected->active = true;
     }
@@ -198,6 +223,7 @@ private:
     std::array<std::atomic<uint32_t>, kPadCount> pendingTriggers_{};
     std::array<uint32_t, kPadCount> observedTriggers_{};
     std::array<Voice, kVoiceCount> voices_{};
+    std::array<FilterCoefficients, kPadCount> filterCoefficients_{};
     int32_t outputRate_ = 48000;
     int currentStep_ = 0;
     double framesUntilNextStep_ = 0.0;
@@ -299,6 +325,13 @@ Java_com_pd24gp_MainActivity_nativeSetPadTone(JNIEnv*, jclass, jint pad, jfloat 
     gPadParameters[static_cast<size_t>(pad)].pitchRatio.store(
             std::pow(2.0f, boundedPitch / 12.0f), std::memory_order_relaxed);
     gPadParameters[static_cast<size_t>(pad)].volume.store(boundedVolume, std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetPadFilter(JNIEnv*, jclass, jint pad, jfloat cutoffHz, jfloat resonanceQ) {
+    if (pad < 0 || pad >= kPadCount) return;
+    gPadParameters[static_cast<size_t>(pad)].cutoffHz.store(std::clamp(cutoffHz, 20.0f, 20000.0f), std::memory_order_relaxed);
+    gPadParameters[static_cast<size_t>(pad)].resonanceQ.store(std::clamp(resonanceQ, 0.5f, 10.0f), std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT void JNICALL
