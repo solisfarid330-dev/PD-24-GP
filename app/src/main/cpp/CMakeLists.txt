@@ -9,4 +9,4 @@ add_library(pd24_audio SHARED
 
 target_compile_features(pd24_audio PRIVATE cxx_std_17)
 target_compile_options(pd24_audio PRIVATE -Wall -Wextra)
-target_link_libraries(pd24_audio PRIVATE oboe log)
+target_link_libraries(pd24_audio PRIVATE oboe::oboe log)
