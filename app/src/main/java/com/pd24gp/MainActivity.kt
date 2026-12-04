@@ -327,7 +327,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         }
-        volumeSlider = SeekBar(this).apply { max = 950; progress = 21 }
+        volumeSlider = SeekBar(this).apply { max = 100; progress = 100 }
         volumeValue = TextView(this).apply {
             text = "100%"
             textSize = 10f
@@ -696,6 +696,7 @@ class MainActivity : Activity() {
         toneModeButton.setBackgroundColor(if (!filterMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
         filterModeButton.setBackgroundColor(if (filterMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
         if (filterMode) {
+            volumeSlider.max = 950
             pitchSlider.progress = (Math.log(padFilterCutoff[selectedPad].coerceIn(20f, 20000f) / 20.0) / Math.log(1000.0) * 1000.0).toInt().coerceIn(0, 1000)
             volumeSlider.progress = ((padFilterResonance[selectedPad] - 0.5f) * 100f).toInt().coerceIn(0, 950)
             pitchValue.text = formatCutoff(padFilterCutoff[selectedPad])
@@ -704,6 +705,7 @@ class MainActivity : Activity() {
             (pitchSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "A  CUTOFF" }
             (volumeSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "B  RESON." }
         } else {
+            volumeSlider.max = 100
             pitchSlider.progress = ((padPitchSemitones[selectedPad] + 12f) / 24f * 1000f).toInt().coerceIn(0, 1000)
             volumeSlider.progress = padVolume[selectedPad]
             pitchValue.text = String.format(Locale.US, "%+.1f st", padPitchSemitones[selectedPad])
