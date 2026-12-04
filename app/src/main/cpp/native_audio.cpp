@@ -28,6 +28,7 @@ std::atomic<int> gCurrentStep{0};
 std::atomic<bool> gSequencerPlaying{false};
 std::atomic<bool> gRestartSequencer{true};
 std::atomic<bool> gRetriggerMode{false};
+std::atomic<int> gSelectedEffect{0}; // 0 = dry; 1..16 = numbered effect keys
 
 struct Sample {
     std::vector<float> data;
@@ -94,6 +95,7 @@ public:
             gSteps[static_cast<size_t>(pattern)][static_cast<size_t>(track)][static_cast<size_t>(step)].store(enabled);
     }
     void setTempo(int bpm) { gTempoBpm.store(std::max(40, std::min(240, bpm))); }
+    void setEffect(int effectId) { gSelectedEffect.store(std::clamp(effectId, 0, 16), std::memory_order_release); }
     void setPattern(int pattern) { if (pattern >= 0 && pattern < kPatternCount) gActivePattern.store(pattern); }
     void setSequencerPlaying(bool playing) { gRestartSequencer.store(true); gSequencerPlaying.store(playing); }
 
@@ -443,4 +445,9 @@ Java_com_pd24gp_MainActivity_nativeSetPattern(JNIEnv*, jclass, jint pattern) {
 extern "C" JNIEXPORT jint JNICALL
 Java_com_pd24gp_MainActivity_nativeGetCurrentStep(JNIEnv*, jclass) {
     return gCurrentStep.load();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetEffect(JNIEnv*, jclass, jint effectId) {
+    gSelectedEffect.store(std::clamp(static_cast<int>(effectId), 0, 16), std::memory_order_release);
 }
