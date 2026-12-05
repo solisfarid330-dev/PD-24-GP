@@ -1648,8 +1648,10 @@ class MainActivity : Activity() {
             var failure: String? = null
             try {
                 val rate = nativeSampleRate().takeIf { it > 0 } ?: throw IllegalStateException("Audio stream is not running")
-                lame = Lame().also { it.open(2, rate, 192, 4) }
-                output = BufferedOutputStream(FileOutputStream(temp))
+                val encoder = Lame().also { it.open(2, rate, 192, 4) }
+                lame = encoder
+                val stream = BufferedOutputStream(FileOutputStream(temp))
+                output = stream
                 if (!nativeBeginRecording()) throw IllegalStateException("Could not start internal audio capture")
                 recordingPreparing = false
                 recordingActive = true
@@ -1667,9 +1669,11 @@ class MainActivity : Activity() {
                     if (frames > 0) {
                         val count = frames * 2
                         for (i in 0 until count) pcm[i] = (floats[i] * 32767f).toInt().coerceIn(-32768, 32767).toShort()
-                        val encoded = lame.encode(pcm, 0, count)
-                        if (encoded.isNotEmpty()) output.write(encoded)
-                    } else if (recordingStopRequested) {
+                        val encoded = encoder.encode(pcm, 0, count)
+                        if (encoded.isNotEmpty()) stream.write(encoded)
+                    } else if (frames < 0) {
+                        Thread.sleep(1)
+                    } else if (recordingStopRequested || !nativeIsRunning()) {
                         break
                     } else {
                         if (nativeRecordingOverflow()) throw IllegalStateException("Recording buffer overflowed; try a shorter take")
@@ -1686,10 +1690,10 @@ class MainActivity : Activity() {
                     val encoded = lame.encode(pcm, 0, count)
                     if (encoded.isNotEmpty()) output.write(encoded)
                 }
-                val tail = lame.close()
+                val tail = encoder.close()
                 lame = null
-                if (tail.isNotEmpty()) output.write(tail)
-                output.flush()
+                if (tail.isNotEmpty()) stream.write(tail)
+                stream.flush()
                 if (temp.length() <= 0L) throw IllegalStateException("No audio was captured")
             } catch (error: Exception) {
                 failure = error.message ?: "Recording failed"
