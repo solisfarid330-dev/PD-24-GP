@@ -246,7 +246,7 @@ public:
                         startVoice(pad);
                     }
                 }
-                const int rhythmEffect = gActiveEffect.load(std::memory_order_relaxed);
+                int rhythmEffect = gActiveEffect.load(std::memory_order_relaxed);
                 // 6/8 quantise keeps all 16 pattern steps, fitting them into a 12-sixteenth
                 // (three-quarter-note) cycle. This changes the rhythmic duration,
                 // not the number of steps or the pattern data.
@@ -258,6 +258,7 @@ public:
                         gPatternChainIndex.store(nextIndex, std::memory_order_release);
                         gActivePattern.store(gPatternChain[static_cast<size_t>(nextIndex)].load(std::memory_order_acquire), std::memory_order_release);
                         gActiveEffect.store(16, std::memory_order_release);
+                        rhythmEffect = 16;
                     }
                 }
                 const double stepScale = rhythmEffect == 13 ? 0.75 : (rhythmEffect == 14 ? 0.5 : 1.0);
