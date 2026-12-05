@@ -1,62 +1,69 @@
-# Effects Engine — Implementation Plan
+# Effects Engine — Complete 16-Key Implementation
 
-## Reference interaction
+## Reference behavior
 
-The PO-33 reference workflow is: hold FX and press a numbered key (1–16). The Android adaptation uses a latched FX control: tap FX, then tap a numbered pad. The pad number selects the effect. This is a touchscreen adaptation of the same control combination, not a separate effect-selection screen.
+The PO-33 guide defines the 16-key order and documents that effects are added while playing by holding FX and pressing a numbered key. When WRITE is enabled, those effect actions are saved in the pattern. FX 16 clears saved effects while WRITE is enabled.
 
-When WRITE is enabled, an effect action is intended to be stored in the active pattern. Pattern effect storage and playback are part of the effects/sequencer integration milestone; do not imply they are implemented until tested.
+The Android adaptation keeps the existing tap-FX-then-pad interaction. The effect command is a performance event, not a persistent global sound preset. When WRITE is enabled, the command is stored at the current native sequencer step and replayed at that step. Outside WRITE mode, it is applied immediately.
 
-## Effect map
+Exact internal hardware algorithms and effect durations are not specified by the public guide. Implementations should be musically useful and consistent with the named behavior, but must not be described as bit-for-bit emulation.
 
-| Key | Effect |
-|---:|---|
-| 1 | Loop 16 |
-| 2 | Loop 12 |
-| 3 | Loop short |
-| 4 | Loop shorter |
-| 5 | Unison |
-| 6 | Unison low |
-| 7 | Octave up |
-| 8 | Octave down |
-| 9 | Stutter 4 |
-| 10 | Stutter 3 |
-| 11 | Scratch |
-| 12 | Scratch fast |
-| 13 | 6/8 quantise |
-| 14 | Retrigger pattern |
-| 15 | Reverse (implemented: reverses the next triggered pad voice) |
-| 16 | No effect |
+## Effect map and behavior targets
 
-Names and numbering follow the PO-33 guide. Exact DSP behavior and timing are not fully specified by the public guide; avoid claiming bit-for-bit hardware emulation.
+| Key | Name | Behavior target |
+|---:|---|---|
+| 1 | Loop 16 | Capture/repeat a 16-step-length section of the mixed performance |
+| 2 | Loop 12 | Capture/repeat a 12-step-length section |
+| 3 | Loop short | Short rhythmic loop/repeat |
+| 4 | Loop shorter | Very short rhythmic loop/repeat |
+| 5 | Unison | Add a second near-unison playback layer for a thicker sound |
+| 6 | Unison low | Add a lower unison layer |
+| 7 | Octave up | Pitch the active performance up one octave |
+| 8 | Octave down | Pitch the active performance down one octave |
+| 9 | Stutter 4 | Four-part rhythmic retrigger/stutter |
+| 10 | Stutter 3 | Three-part rhythmic retrigger/stutter |
+| 11 | Scratch | Short forward/reverse scrub gesture |
+| 12 | Scratch fast | Faster scrub gesture |
+| 13 | 6/8 quantise | Apply a 6/8 rhythmic step interpretation to the pattern |
+| 14 | Retrigger pattern | Repeat/retrigger the active pattern according to the effect event |
+| 15 | Reverse | Reverse triggered sample playback |
+| 16 | No effect | Clear the active effect state; in WRITE mode, clear stored effect events for the pattern |
 
-## Audio architecture
+These are functional behavior targets. Exact durations, loop capture lengths, scratch curves, and the timing of 6/8/retrigger-pattern behavior should be tuned through listening tests.
 
-- Effects operate on the shared mixed signal after voice summing and before the final safety limiter, unless an effect's behavior requires a documented exception.
-- The audio callback remains real-time safe: no file I/O, locks, heap allocation, or blocking calls.
-- UI/JNI sends compact atomic commands to the audio engine. The callback consumes commands at audio-block or sample boundaries.
-- Reuse fixed-size buffers allocated before playback. Keep effect state owned by the audio callback.
-- Keep the existing voice pool, per-pad Tone/Filter/Trim, slice triggers, and Overlap/Retrigger behavior intact.
-- The limiter remains the final stage in the output path.
-- Sequencer effect events must be sample-clocked by the same native sequencer clock, not UI timers.
+## Sequencer event model
 
-## Delivery stages
+- Add a 16-pattern × 16-step effect-event matrix, separate from the existing 16-track note-step matrix.
+- Store effect key 1–15 as an event at the current native sequencer step when WRITE is active.
+- FX 16 in WRITE mode clears the active pattern's effect-event lane.
+- During playback, consume effect events at the same sample-clock boundary as note steps.
+- Effect events must not depend on UI polling or Handler timers.
+- Pattern selection changes the active effect-event lane along with the note matrix.
+- Pattern copy must copy both note steps and effect events.
+- Outside WRITE mode, FX commands are live performance commands and must not silently alter stored pattern data.
 
-1. **Framework and routing:** effect IDs, selection/trigger command path, fixed-memory DSP interface, FX pad interaction, and clear/no-effect behavior. No unimplemented effect should appear to work. **Complete:** key 16 maps to native dry state (0); key 15 reverses the next triggered sample voice, including sequencer-triggered voices.
-2. **First DSP group:** implement and phone-test a small group with well-defined behavior before expanding. Validate live pad playback, sequencer playback, rapid retriggers, and audio continuity.
-3. **Pattern integration:** store effect events per pattern/step when WRITE is active; replay them at the correct sample-clocked step. Copying a pattern must eventually include effect events.
-4. **Remaining effects:** implement in small groups, preserving the 16-key mapping and testing each group on-device.
+## Audio architecture and real-time safety
 
-## Initial acceptance checks
+- Keep the single Oboe output stream and existing 32-voice shared pool.
+- Effects must work with live pad triggers and sequencer-triggered voices.
+- Preserve per-pad Tone, Filter, Trim, drum slicing, and global Overlap/Retrigger behavior.
+- Use fixed-size buffers and callback-owned DSP state allocated before audio playback.
+- No file I/O, mutex acquisition, heap allocation, or blocking work in the audio callback.
+- Place shared-output effects after voice summing and before the final safety limiter unless a specific effect requires voice-level processing.
+- Keep effect state transitions click-safe; avoid resetting delay/loop buffers abruptly.
+- The final limiter remains the last processing stage.
 
-- FX control arms and visibly indicates effect-key mode.
-- Selecting keys 1–15 dispatches the correct effect ID; key 16 clears/cancels the effect state.
-- Normal pad selection, SOUND, REC, SLICE, PATTERN, COPY, WRITE, and pad playback still work.
-- FX commands do not cause startup sound, clicks, audio dropouts, or changes to unrelated pad parameters.
-- Existing Overlap/Retrigger setting remains global and persistent.
-- No callback allocations, blocking operations, or locks are introduced.
+## Full milestone acceptance criteria
 
-## Open implementation details
+1. All 16 keys have real, audible or sequencer-functional behavior; no key is merely a label or selection placeholder.
+2. FX 16 restores dry playback and clears stored effect events when used in WRITE mode.
+3. Live effects work while pads are played manually.
+4. Stored effects replay at the correct sequencer step and tempo.
+5. Pattern switching and copying preserve the correct effect events.
+6. Existing sampler, slicing, Tone, Filter, Trim, sample import, microphone sampling, and Overlap/Retrigger behavior remain intact.
+7. No startup sound, audio dropouts, clicks, callback allocations, blocking operations, or callback locks are introduced.
+8. Phone testing covers each effect, rapid effect changes, empty patterns, multiple simultaneous pads, and pattern transitions.
 
-- Determine exact loop lengths, stutter subdivisions, scratch gesture behavior, and effect duration through reference listening/testing where possible.
-- Decide which effects are momentary versus step/pattern events based on observed PO-33 behavior.
-- The current app has no persisted project format or effect-event matrix. Pattern effect storage must be designed alongside the sequencer changes, not bolted onto the current boolean step matrix without a migration plan.
+## Implementation note
+
+The 16 effects are not all the same kind of DSP. Keys 1–12 and 15 primarily affect audio playback; keys 13–14 also alter rhythmic/sequencer behavior. They must share one event/routing model without forcing every effect into the same DSP algorithm.
