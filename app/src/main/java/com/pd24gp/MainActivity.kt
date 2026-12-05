@@ -770,6 +770,10 @@ class MainActivity : Activity() {
     }
 
     private fun showProjectMenu() {
+        if (recordingActive || recordingPreparing) {
+            Toast.makeText(this, "Stop performance recording first", Toast.LENGTH_SHORT).show()
+            return
+        }
         AlertDialog.Builder(this).setTitle("PROJECTS • $currentProjectName")
             .setItems(arrayOf("SAVE PROJECT AS…", "LOAD PROJECT", "EXPORT PROJECT…", "IMPORT PROJECT…")) { _, choice ->
                 when (choice) {
@@ -904,6 +908,10 @@ class MainActivity : Activity() {
     }
 
     private fun showPlaybackSettings() {
+        if (recordingActive || recordingPreparing) {
+            Toast.makeText(this, "Stop performance recording first", Toast.LENGTH_SHORT).show()
+            return
+        }
         val preferences = getSharedPreferences("pd24_settings", MODE_PRIVATE)
         val retrigger = preferences.getBoolean("retrigger_mode", false)
         AlertDialog.Builder(this)
@@ -1086,6 +1094,10 @@ class MainActivity : Activity() {
     }
 
     private fun chooseAudioFile() {
+        if (recordingActive || recordingPreparing) {
+            Toast.makeText(this, "Stop performance recording first", Toast.LENGTH_SHORT).show()
+            return
+        }
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "audio/*"
@@ -1436,6 +1448,10 @@ class MainActivity : Activity() {
     }
 
     private fun beginMicrophoneSampling() {
+        if (recordingActive || recordingPreparing) {
+            Toast.makeText(this, "Stop performance recording first", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             val preferences = getSharedPreferences("pd24_permissions", MODE_PRIVATE)
             val previouslyRequested = preferences.getBoolean("microphone_requested", false)
@@ -1745,7 +1761,7 @@ class MainActivity : Activity() {
                         for (i in 0 until count) pcm[i] = (floats[i] * 32767f).toInt().coerceIn(-32768, 32767).toShort()
                         val encoded = lame.encode(pcm, 0, count)
                         if (encoded.isNotEmpty()) output.write(encoded)
-                    } else if (recordingStopRequested) break
+                    } else if (recordingStopRequested || !nativeIsRunning()) break
                     else {
                         if (nativeRecordingOverflow()) throw IllegalStateException("Recording buffer overflowed; try a shorter take")
                         Thread.sleep(8)
