@@ -61,7 +61,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeSetTempo(bpm: Int)
         @JvmStatic external fun nativeSetRetriggerMode(enabled: Boolean)
         @JvmStatic external fun nativeSetEffect(effectId: Int)
-        @JvmStatic external fun nativeSetEffectEvent(pattern: Int, effectId: Int, writeEnabled: Boolean)
+        @JvmStatic external fun nativeSetEffectEvent(pattern: Int, step: Int, effectId: Int, writeEnabled: Boolean)
         @JvmStatic external fun nativeCopyEffectEvents(source: Int, destination: Int)
         @JvmStatic external fun nativePatternHasEffectEvents(pattern: Int): Boolean
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
@@ -297,21 +297,28 @@ class MainActivity : Activity() {
                     when (armedControl) {
                         "FX" -> {
                             selectedEffect = index + 1
-                            // UI key 16 is the explicit dry/no-effect command (native ID 0).
-                            nativeSetEffectEvent(currentPattern, selectedEffect, sequencerEditMode)
+                            // In WRITE mode, store the effect at the current sequencer step.
+                            // When stopped, use step 1 so the event has a predictable location.
+                            val effectStep = if (sequencerPlaying) nativeGetCurrentStep().coerceIn(0, 15) else 0
+                            nativeSetEffectEvent(currentPattern, effectStep, selectedEffect, sequencerEditMode)
                             armedControl = null
                             padStatus.text = "FX SELECTED: " + selectedEffect.toString().padStart(2, '0')
-                            sampleStatus.text = when (selectedEffect) {
-                                16 -> if (sequencerEditMode) "NO EFFECT • PATTERN FX CLEARED" else "NO EFFECT • DRY SIGNAL"
-                                13 -> "6/8 QUANTISE • SEQUENCER RHYTHM"
-                                14 -> "RETRIGGER PATTERN • DOUBLE PULSE"
-                                15 -> "REVERSE • NEXT PAD HITS"
-                                1, 2, 3, 4 -> "LOOP EFFECT • NEXT PAD HITS"
-                                5, 6 -> "UNISON • NEXT PAD HITS"
-                                7, 8 -> "OCTAVE SHIFT • NEXT PAD HITS"
-                                9, 10 -> "STUTTER • NEXT PAD HITS"
-                                11, 12 -> "SCRATCH • NEXT PAD HITS"
-                                else -> "EFFECT SELECTED"
+                            sampleStatus.text = if (sequencerEditMode) {
+                                if (selectedEffect == 16) "NO EFFECT • PATTERN FX CLEARED"
+                                else "FX ${selectedEffect.toString().padStart(2, '0')} STORED • STEP ${effectStep + 1}"
+                            } else {
+                                when (selectedEffect) {
+                                    16 -> "NO EFFECT • DRY SIGNAL"
+                                    13 -> "6/8 QUANTISE • SEQUENCER RHYTHM"
+                                    14 -> "RETRIGGER PATTERN • DOUBLE PULSE"
+                                    15 -> "REVERSE • NEXT PAD HITS"
+                                    1, 2, 3, 4 -> "LOOP EFFECT • NEXT PAD HITS"
+                                    5, 6 -> "UNISON • NEXT PAD HITS"
+                                    7, 8 -> "OCTAVE SHIFT • NEXT PAD HITS"
+                                    9, 10 -> "STUTTER • NEXT PAD HITS"
+                                    11, 12 -> "SCRATCH • NEXT PAD HITS"
+                                    else -> "EFFECT SELECTED"
+                                }
                             }
                         }
                         "PATTERN" -> {
