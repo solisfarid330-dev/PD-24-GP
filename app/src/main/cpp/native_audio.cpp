@@ -133,6 +133,9 @@ public:
         auto* output = static_cast<float*>(audioData);
         std::fill(output, output + numFrames * 2, 0.0f);
 
+        const int liveEffect = gPendingEffect.exchange(0, std::memory_order_acq_rel);
+        if (liveEffect > 0) gActiveEffect.store(liveEffect, std::memory_order_release);
+
         // Consume every queued pad trigger, not just one boolean event per callback.
         for (int pad = 0; pad < kPadCount; ++pad) {
             const size_t index = static_cast<size_t>(pad);
@@ -149,8 +152,6 @@ public:
             }
         }
 
-        const int liveEffect = gPendingEffect.exchange(0, std::memory_order_acq_rel);
-        if (liveEffect > 0) gActiveEffect.store(liveEffect, std::memory_order_release);
         if (gRestartSequencer.exchange(false)) {
             currentStep_ = 0;
             framesUntilNextStep_ = 0.0;
