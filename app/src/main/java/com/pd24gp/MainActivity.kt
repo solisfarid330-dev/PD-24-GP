@@ -1405,6 +1405,75 @@ class MainActivity : Activity() {
         if (sliceMode) sampleStatus.text = "SLICE MODE • SOUND ${selectedPad + 1} • 16 SLICES"
     }
 
+    private fun sampleMemoryFrames(excludingPad: Int = -1): Long {
+        var total = 0L
+        for (pad in 0 until 16) {
+            if (pad == excludingPad) continue
+            val samples = nativeGetSample(pad)
+            if (samples.isNotEmpty()) {
+                val rate = nativeGetSampleRateForPad(pad).coerceAtLeast(8000)
+                total += samples.size.toLong() * SAMPLE_RATE / rate
+            }
+        }
+        return total
+    }
+
+    private fun sampleCapacityError(pad: Int, incomingFrames: Int, incomingRate: Int): String? {
+        val used = sampleMemoryFrames(excludingPad = pad)
+        val incomingEquivalent = incomingFrames.toLong() * SAMPLE_RATE / incomingRate.coerceAtLeast(8000)
+        val total = used + incomingEquivalent
+        return if (total > MAX_PROJECT_SAMPLE_FRAMES) {
+            val remaining = (MAX_PROJECT_SAMPLE_FRAMES - used).coerceAtLeast(0).toDouble() / SAMPLE_RATE
+            "40-SECOND LIMIT • ${String.format(Locale.US, "%.1f", remaining)}s REMAINING"
+        } else null
+    }
+
+    private fun formatSampleDuration(frames: Int, rate: Int): String {
+        if (frames <= 0) return "EMPTY"
+        return String.format(Locale.US, "%.2f s", frames.toDouble() / rate.coerceAtLeast(1))
+    }
+
+    private fun showSampleManager() {
+        if (recordingActive || recordingPreparing) {
+            Toast.makeText(this, "Stop performance recording first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val rows = Array(16) { pad ->
+            val data = nativeGetSample(pad)
+            val kind = if (pad < 8) "MELODIC" else "DRUM"
+            val duration = if (data.isEmpty()) "EMPTY" else formatSampleDuration(data.size, nativeGetSampleRateForPad(pad))
+            "PAD ${String.format(Locale.US, "%02d", pad + 1)} • $kind • $duration"
+        }
+        val usedSeconds = sampleMemoryFrames().toDouble() / SAMPLE_RATE
+        val memory = String.format(Locale.US, "%.2f / 40.00 seconds used", usedSeconds)
+        AlertDialog.Builder(this)
+            .setTitle("SAMPLE MANAGER")
+            .setMessage(memory + "\nSelect a pad to manage its sample.")
+            .setItems(rows) { _, which ->
+                selectedPad = which
+                refreshToneControls()
+                refreshPadVisuals()
+                val data = nativeGetSample(which)
+                val duration = formatSampleDuration(data.size, nativeGetSampleRateForPad(which))
+                val actions = if (data.isEmpty()) arrayOf("IMPORT AUDIO", "RECORD MIC SAMPLE")
+                    else arrayOf("CLEAR SAMPLE", "REPLACE FROM AUDIO", "RECORD MIC SAMPLE")
+                AlertDialog.Builder(this)
+                    .setTitle("PAD ${String.format(Locale.US, "%02d", which + 1)}")
+                    .setMessage("${if (which < 8) "MELODIC" else "DRUM"} • $duration")
+                    .setItems(actions) { _, action ->
+                        when (actions[action]) {
+                            "CLEAR SAMPLE" -> confirmClearSelectedPad()
+                            "IMPORT AUDIO", "REPLACE FROM AUDIO" -> chooseAudioFile()
+                            "RECORD MIC SAMPLE" -> beginMicrophoneSampling()
+                        }
+                    }
+                    .setNegativeButton("DONE", null)
+                    .show()
+                sampleStatus.text = "SELECTED PAD ${which + 1}"
+            }
+            .setNegativeButton("CLOSE", null)
+            .show()
+    }
     private fun updateSampleCount() {
         val count = loadedPads.count { it }
         sampleStatus.text = "$count / 16 PADS READY  •  8 MELODIC / 8 DRUM"
