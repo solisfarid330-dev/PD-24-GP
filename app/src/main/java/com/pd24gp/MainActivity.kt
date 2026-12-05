@@ -575,9 +575,11 @@ class MainActivity : Activity() {
             setOnClickListener { action() }
         }
         importButton = compactButton("IMPORT AUDIO", ::chooseAudioFile)
+        sampleManagerButton = compactButton("SAMPLES") { showSampleManager() }
         performanceRecordButton = compactButton("PERF REC") { togglePerformanceRecording() }
-        sampleActions.addView(importButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(3) })
-        sampleActions.addView(performanceRecordButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3) })
+        sampleActions.addView(importButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(2) })
+        sampleActions.addView(sampleManagerButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+        sampleActions.addView(performanceRecordButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(2) })
         root.addView(sampleActions)
 
         audioStatus = TextView(this).apply {
