@@ -18,6 +18,12 @@ constexpr int kPadCount = 16;
 constexpr int kPatternCount = 16;
 constexpr int kStepCount = 16;
 constexpr int kVoiceCount = 32;
+constexpr uint64_t kRecordCapacityFrames = 48000ULL * 30ULL;
+std::array<float, kRecordCapacityFrames * 2> gRecordRing{};
+std::atomic<uint64_t> gRecordWriteIndex{0};
+std::atomic<uint64_t> gRecordReadIndex{0};
+std::atomic<bool> gRecordingActive{false};
+std::atomic<bool> gRecordingOverflow{false};
 constexpr float kLimiterThreshold = 0.90f;
 constexpr float kLimiterRelease = 0.0015f;
 
@@ -142,6 +148,8 @@ public:
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream*, void* audioData, int32_t numFrames) override {
         auto* output = static_cast<float*>(audioData);
         std::fill(output, output + numFrames * 2, 0.0f);
+        const bool captureOutput = gRecordingActive.load(std::memory_order_acquire);
+        uint64_t recordWrite = gRecordWriteIndex.load(std::memory_order_relaxed);
 
         const int liveEffect = gPendingEffect.exchange(0, std::memory_order_acq_rel);
         if (liveEffect > 0) gActiveEffect.store(liveEffect, std::memory_order_release);
@@ -293,7 +301,20 @@ public:
             delayWriteIndex_ = (delayWriteIndex_ + 1) % lookaheadFrames;
             output[frame * 2] = outputSample;
             output[frame * 2 + 1] = outputSample;
+            if (captureOutput && gRecordingActive.load(std::memory_order_relaxed)) {
+                const uint64_t recordRead = gRecordReadIndex.load(std::memory_order_acquire);
+                if (recordWrite - recordRead < kRecordCapacityFrames) {
+                    const size_t recordIndex = static_cast<size_t>(recordWrite % kRecordCapacityFrames) * 2;
+                    gRecordRing[recordIndex] = outputSample;
+                    gRecordRing[recordIndex + 1] = outputSample;
+                    ++recordWrite;
+                } else {
+                    gRecordingOverflow.store(true, std::memory_order_release);
+                    gRecordingActive.store(false, std::memory_order_release);
+                }
+            }
         }
+        if (captureOutput) gRecordWriteIndex.store(recordWrite, std::memory_order_release);
         return oboe::DataCallbackResult::Continue;
     }
 
@@ -518,6 +539,48 @@ Java_com_pd24gp_MainActivity_nativeTriggerPad(JNIEnv*, jclass, jint pad) {
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeTriggerSlice(JNIEnv*, jclass, jint pad, jint sliceIndex, jint sliceCount) {
     if (gCallback && streamIsRunning()) gCallback->triggerSlice(pad, sliceIndex, sliceCount);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_pd24gp_MainActivity_nativeBeginRecording(JNIEnv*, jclass) {
+    if (!streamIsRunning()) return JNI_FALSE;
+    gRecordReadIndex.store(0, std::memory_order_relaxed);
+    gRecordWriteIndex.store(0, std::memory_order_relaxed);
+    gRecordingOverflow.store(false, std::memory_order_relaxed);
+    gRecordingActive.store(true, std::memory_order_release);
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeStopRecording(JNIEnv*, jclass) {
+    gRecordingActive.store(false, std::memory_order_release);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_pd24gp_MainActivity_nativeReadRecordedFrames(JNIEnv* env, jclass, jfloatArray output) {
+    if (output == nullptr) return 0;
+    const jsize capacityFrames = env->GetArrayLength(output) / 2;
+    if (capacityFrames <= 0) return 0;
+    const uint64_t read = gRecordReadIndex.load(std::memory_order_relaxed);
+    const uint64_t write = gRecordWriteIndex.load(std::memory_order_acquire);
+    const uint64_t available = write - read;
+    const jsize frames = static_cast<jsize>(std::min<uint64_t>(available, static_cast<uint64_t>(capacityFrames)));
+    if (frames <= 0) return 0;
+    std::vector<jfloat> chunk(static_cast<size_t>(frames) * 2);
+    for (jsize frame = 0; frame < frames; ++frame) {
+        const size_t index = static_cast<size_t>((read + static_cast<uint64_t>(frame)) % kRecordCapacityFrames) * 2;
+        chunk[static_cast<size_t>(frame) * 2] = gRecordRing[index];
+        chunk[static_cast<size_t>(frame) * 2 + 1] = gRecordRing[index + 1];
+    }
+    env->SetFloatArrayRegion(output, 0, frames * 2, chunk.data());
+    if (env->ExceptionCheck()) return 0;
+    gRecordReadIndex.store(read + static_cast<uint64_t>(frames), std::memory_order_release);
+    return frames;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_pd24gp_MainActivity_nativeRecordingOverflow(JNIEnv*, jclass) {
+    return gRecordingOverflow.load(std::memory_order_acquire) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
