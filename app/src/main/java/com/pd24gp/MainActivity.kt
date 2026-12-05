@@ -434,10 +434,16 @@ class MainActivity : Activity() {
                                 }
                             } else if (sequencerEditMode && sequencerPlaying) {
                                 selectedPad = index
-                                nativeTriggerPad(index)
-                                nativeRecordLivePad(index)
-                                padStatus.text = "LIVE REC • PAD ${index + 1} • PATTERN ${currentPattern + 1}"
-                                sampleStatus.text = "OVERDUB • NOTE ADDED AT ${if (quantizeSteps == 1) "1/16" else if (quantizeSteps == 2) "1/8" else "1/4"} GRID"
+                                if (loadedPads[index]) {
+                                    nativeTriggerPad(index)
+                                    nativeRecordLivePad(index)
+                                    scheduleProjectAutosave()
+                                    padStatus.text = "LIVE REC • PAD ${index + 1} • PATTERN ${currentPattern + 1}"
+                                    sampleStatus.text = "OVERDUB • NOTE ADDED AT ${if (quantizeSteps == 1) "1/16" else if (quantizeSteps == 2) "1/8" else "1/4"} GRID"
+                                } else {
+                                    padStatus.text = "EMPTY PAD • ${index + 1}"
+                                    sampleStatus.text = "EMPTY PADS ARE NOT RECORDED"
+                                }
                             } else if (sequencerEditMode) {
                                 val enabled = !patternSteps[currentPattern][selectedPad][index]
                                 patternSteps[currentPattern][selectedPad][index] = enabled
@@ -1071,6 +1077,7 @@ class MainActivity : Activity() {
                 stepReadout.text = "STEP ${String.format("%02d", step + 1)} / 16"
                 refreshPadVisuals()
             } else {
+                if (sequencerEditMode) syncPatternStepsFromNative(currentPattern)
                 stepReadout.text = "STEP -- / 16"
             }
             uiHandler.postDelayed(this, 50)
