@@ -24,6 +24,7 @@ std::atomic<uint64_t> gRecordWriteIndex{0};
 std::atomic<uint64_t> gRecordReadIndex{0};
 std::atomic<bool> gRecordingActive{false};
 std::atomic<bool> gRecordingOverflow{false};
+std::atomic<int> gRecordingCallbacksInFlight{0};
 constexpr float kLimiterThreshold = 0.90f;
 constexpr float kLimiterRelease = 0.0015f;
 
@@ -149,6 +150,7 @@ public:
         auto* output = static_cast<float*>(audioData);
         std::fill(output, output + numFrames * 2, 0.0f);
         const bool captureOutput = gRecordingActive.load(std::memory_order_acquire);
+        if (captureOutput) gRecordingCallbacksInFlight.fetch_add(1, std::memory_order_acq_rel);
         uint64_t recordWrite = gRecordWriteIndex.load(std::memory_order_relaxed);
 
         const int liveEffect = gPendingEffect.exchange(0, std::memory_order_acq_rel);
@@ -314,7 +316,10 @@ public:
                 }
             }
         }
-        if (captureOutput) gRecordWriteIndex.store(recordWrite, std::memory_order_release);
+        if (captureOutput) {
+            gRecordWriteIndex.store(recordWrite, std::memory_order_release);
+            gRecordingCallbacksInFlight.fetch_sub(1, std::memory_order_release);
+        }
         return oboe::DataCallbackResult::Continue;
     }
 
@@ -547,6 +552,7 @@ Java_com_pd24gp_MainActivity_nativeBeginRecording(JNIEnv*, jclass) {
     gRecordReadIndex.store(0, std::memory_order_relaxed);
     gRecordWriteIndex.store(0, std::memory_order_relaxed);
     gRecordingOverflow.store(false, std::memory_order_relaxed);
+    gRecordingCallbacksInFlight.store(0, std::memory_order_relaxed);
     gRecordingActive.store(true, std::memory_order_release);
     return JNI_TRUE;
 }
@@ -559,6 +565,7 @@ Java_com_pd24gp_MainActivity_nativeStopRecording(JNIEnv*, jclass) {
 extern "C" JNIEXPORT jint JNICALL
 Java_com_pd24gp_MainActivity_nativeReadRecordedFrames(JNIEnv* env, jclass, jfloatArray output) {
     if (output == nullptr) return 0;
+    if (!gRecordingActive.load(std::memory_order_acquire) && gRecordingCallbacksInFlight.load(std::memory_order_acquire) > 0) return -1;
     const jsize capacityFrames = env->GetArrayLength(output) / 2;
     if (capacityFrames <= 0) return 0;
     const uint64_t read = gRecordReadIndex.load(std::memory_order_relaxed);
