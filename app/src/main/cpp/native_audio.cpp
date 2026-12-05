@@ -114,7 +114,19 @@ public:
         if (pattern >= 0 && pattern < kPatternCount)
             for (auto& event : gEffectSteps[static_cast<size_t>(pattern)]) event.store(0, std::memory_order_release);
     }
-    void setPattern(int pattern) { if (pattern >= 0 && pattern < kPatternCount) gActivePattern.store(pattern); }
+    void copyEffectEvents(int source, int destination) {
+        if (source < 0 || source >= kPatternCount || destination < 0 || destination >= kPatternCount) return;
+        for (int step = 0; step < kStepCount; ++step) {
+            const int value = gEffectSteps[static_cast<size_t>(source)][static_cast<size_t>(step)].load(std::memory_order_acquire);
+            gEffectSteps[static_cast<size_t>(destination)][static_cast<size_t>(step)].store(value, std::memory_order_release);
+        }
+    }
+    void setPattern(int pattern) {
+        if (pattern >= 0 && pattern < kPatternCount) {
+            gActivePattern.store(pattern);
+            gActiveEffect.store(16, std::memory_order_release);
+        }
+    }
     void setSequencerPlaying(bool playing) { gRestartSequencer.store(true); gSequencerPlaying.store(playing); }
 
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream*, void* audioData, int32_t numFrames) override {
@@ -522,5 +534,11 @@ Java_com_pd24gp_MainActivity_nativeSetEffectEvent(JNIEnv*, jclass, jint pattern,
     if (writeEnabled == JNI_TRUE) {
         if (bounded == 16) gCallback->clearEffectEvents(pattern);
         else gCallback->setEffectEvent(pattern, gCurrentStep.load(std::memory_order_acquire), bounded);
-    } else gCallback->setEffect(bounded);
+    }
+    gCallback->setEffect(bounded);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeCopyEffectEvents(JNIEnv*, jclass, jint source, jint destination) {
+    if (gCallback) gCallback->copyEffectEvents(source, destination);
 }
