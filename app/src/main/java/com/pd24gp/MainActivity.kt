@@ -1446,42 +1446,74 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Stop performance recording first", Toast.LENGTH_SHORT).show()
             return
         }
-        val rows = Array(16) { pad ->
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        val memoryLabel = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.MONOSPACE
+            setPadding(0, 0, 0, dp(10))
+        }
+        content.addView(memoryLabel)
+        fun refreshMemoryLabel() {
+            val seconds = sampleMemoryFrames().toDouble() / SAMPLE_RATE
+            memoryLabel.text = String.format(Locale.US, "%.2f / 40.00 seconds used", seconds)
+        }
+        refreshMemoryLabel()
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("SAMPLE MANAGER")
+            .setView(content)
+            .setNegativeButton("CLOSE", null)
+            .create()
+
+        for (pad in 0 until 16) {
             val data = nativeGetSample(pad)
             val kind = if (pad < 8) "MELODIC" else "DRUM"
-            val duration = if (data.isEmpty()) "EMPTY" else formatSampleDuration(data.size, nativeGetSampleRateForPad(pad))
-            "PAD ${String.format(Locale.US, "%02d", pad + 1)} • $kind • $duration"
-        }
-        val usedSeconds = sampleMemoryFrames().toDouble() / SAMPLE_RATE
-        val memory = String.format(Locale.US, "%.2f / 40.00 seconds used", usedSeconds)
-        AlertDialog.Builder(this)
-            .setTitle("SAMPLE MANAGER")
-            .setMessage(memory + "\nSelect a pad to manage its sample.")
-            .setItems(rows) { _, which ->
-                selectedPad = which
-                refreshToneControls()
-                refreshPadVisuals()
-                val data = nativeGetSample(which)
-                val duration = formatSampleDuration(data.size, nativeGetSampleRateForPad(which))
-                val actions = if (data.isEmpty()) arrayOf("IMPORT AUDIO", "RECORD MIC SAMPLE")
-                    else arrayOf("CLEAR SAMPLE", "REPLACE FROM AUDIO", "RECORD MIC SAMPLE")
-                AlertDialog.Builder(this)
-                    .setTitle("PAD ${String.format(Locale.US, "%02d", which + 1)}")
-                    .setMessage("${if (which < 8) "MELODIC" else "DRUM"} • $duration")
-                    .setItems(actions) { _, action ->
-                        when (actions[action]) {
-                            "CLEAR SAMPLE" -> confirmClearSelectedPad()
-                            "IMPORT AUDIO", "REPLACE FROM AUDIO" -> chooseAudioFile()
-                            "RECORD MIC SAMPLE" -> beginMicrophoneSampling()
-                        }
+            val duration = if (data.isEmpty()) "EMPTY"
+                else formatSampleDuration(data.size, nativeGetSampleRateForPad(pad))
+            val row = Button(this).apply {
+                text = "PAD ${String.format(Locale.US, "%02d", pad + 1)}  •  $kind  •  $duration"
+                isAllCaps = false
+                textSize = 12f
+                gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener {
+                    selectedPad = pad
+                    refreshToneControls()
+                    refreshPadVisuals()
+                    dialog.dismiss()
+                    val currentData = nativeGetSample(pad)
+                    val currentDuration = formatSampleDuration(currentData.size, nativeGetSampleRateForPad(pad))
+                    val actions = if (currentData.isEmpty()) {
+                        arrayOf("IMPORT AUDIO", "RECORD MIC SAMPLE")
+                    } else {
+                        arrayOf("CLEAR SAMPLE", "REPLACE FROM AUDIO", "RECORD MIC SAMPLE")
                     }
-                    .setNegativeButton("DONE", null)
-                    .show()
-                sampleStatus.text = "SELECTED PAD ${which + 1}"
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("PAD ${String.format(Locale.US, "%02d", pad + 1)}")
+                        .setMessage("$kind • $currentDuration")
+                        .setItems(actions) { _, action ->
+                            when (actions[action]) {
+                                "CLEAR SAMPLE" -> confirmClearSelectedPad()
+                                "IMPORT AUDIO", "REPLACE FROM AUDIO" -> chooseAudioFile()
+                                "RECORD MIC SAMPLE" -> beginMicrophoneSampling()
+                            }
+                        }
+                        .setNegativeButton("DONE", null)
+                        .show()
+                    sampleStatus.text = "SELECTED PAD ${pad + 1}"
+                }
             }
-            .setNegativeButton("CLOSE", null)
-            .show()
+            content.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
+            ).apply { bottomMargin = dp(3) })
+        }
+        dialog.show()
     }
+
     private fun updateSampleCount() {
         val count = loadedPads.count { it }
         val usedSeconds = sampleMemoryFrames().toDouble() / SAMPLE_RATE
