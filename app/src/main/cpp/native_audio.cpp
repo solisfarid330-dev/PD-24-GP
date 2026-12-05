@@ -28,7 +28,10 @@ std::atomic<int> gCurrentStep{0};
 std::atomic<bool> gSequencerPlaying{false};
 std::atomic<bool> gRestartSequencer{true};
 std::atomic<bool> gRetriggerMode{false};
-std::atomic<int> gSelectedEffect{0}; // 0 = dry; 1..16 = numbered effect keys
+using EffectMatrix = std::array<std::array<std::atomic<int>, kStepCount>, kPatternCount>;
+EffectMatrix gEffectSteps{};
+std::atomic<int> gActiveEffect{16};
+std::atomic<int> gPendingEffect{0};
 
 struct Sample {
     std::vector<float> data;
@@ -53,6 +56,11 @@ struct Voice {
     double endPosition = 0.0;
     double initialPosition = 0.0;
     bool reverse = false;
+    int effect = 16;
+    double loopStart = 0.0, loopEnd = 0.0;
+    int loopRepeats = 0;
+    double secondaryPosition = 0.0;
+    bool unison = false;
     uint64_t age = 0;
     bool active = false;
     float filterIc1 = 0.0f;
@@ -97,7 +105,15 @@ public:
             gSteps[static_cast<size_t>(pattern)][static_cast<size_t>(track)][static_cast<size_t>(step)].store(enabled);
     }
     void setTempo(int bpm) { gTempoBpm.store(std::max(40, std::min(240, bpm))); }
-    void setEffect(int effectId) { gSelectedEffect.store(std::clamp(effectId, 0, 16), std::memory_order_release); }
+    void setEffect(int effectId) { gPendingEffect.store(std::clamp(effectId, 1, 16), std::memory_order_release); }
+    void setEffectEvent(int pattern, int step, int effectId) {
+        if (pattern >= 0 && pattern < kPatternCount && step >= 0 && step < kStepCount)
+            gEffectSteps[static_cast<size_t>(pattern)][static_cast<size_t>(step)].store(effectId, std::memory_order_release);
+    }
+    void clearEffectEvents(int pattern) {
+        if (pattern >= 0 && pattern < kPatternCount)
+            for (auto& event : gEffectSteps[static_cast<size_t>(pattern)]) event.store(0, std::memory_order_release);
+    }
     void setPattern(int pattern) { if (pattern >= 0 && pattern < kPatternCount) gActivePattern.store(pattern); }
     void setSequencerPlaying(bool playing) { gRestartSequencer.store(true); gSequencerPlaying.store(playing); }
 
@@ -121,6 +137,8 @@ public:
             }
         }
 
+        const int liveEffect = gPendingEffect.exchange(0, std::memory_order_acq_rel);
+        if (liveEffect > 0) gActiveEffect.store(liveEffect, std::memory_order_release);
         if (gRestartSequencer.exchange(false)) {
             currentStep_ = 0;
             framesUntilNextStep_ = 0.0;
@@ -143,14 +161,17 @@ public:
         for (int32_t frame = 0; frame < numFrames; ++frame) {
             if (sequencerActive && framesUntilNextStep_ <= 0.0) {
                 gCurrentStep.store(currentStep_);
+                const int eventEffect = gEffectSteps[static_cast<size_t>(activePattern)][static_cast<size_t>(currentStep_)].load(std::memory_order_acquire);
+                if (eventEffect > 0) gActiveEffect.store(eventEffect, std::memory_order_release);
                 for (int pad = 0; pad < kPadCount; ++pad) {
                     if (gSteps[static_cast<size_t>(activePattern)][static_cast<size_t>(pad)]
                             [static_cast<size_t>(currentStep_)].load()) {
                         startVoice(pad);
                     }
                 }
-                currentStep_ = (currentStep_ + 1) % kStepCount;
-                framesUntilNextStep_ += framesPerStep;
+                const int rhythmEffect = gActiveEffect.load(std::memory_order_relaxed);
+                currentStep_ = (currentStep_ + 1) % (rhythmEffect == 13 ? 12 : kStepCount);
+                framesUntilNextStep_ += (rhythmEffect == 14 ? framesPerStep * 0.5 : framesPerStep);
             }
             if (sequencerActive) framesUntilNextStep_ -= 1.0;
 
@@ -159,16 +180,25 @@ public:
                 if (!voice.active || voice.pad < 0) continue;
                 const auto& sample = samples_[static_cast<size_t>(voice.pad)];
                 const size_t length = sample.data.size();
-                if (length == 0 || (voice.reverse ? voice.position < voice.startPosition : voice.position >= voice.endPosition)) {
-                    voice.active = false;
-                    continue;
+                if (length == 0) { voice.active = false; continue; }
+                if (voice.loopRepeats > 0 && (voice.reverse ? voice.position < voice.loopStart : voice.position >= voice.loopEnd)) {
+                    --voice.loopRepeats;
+                    voice.position = voice.reverse ? voice.loopEnd - 1.0 : voice.loopStart;
+                }
+                if (voice.reverse ? voice.position < voice.startPosition : voice.position >= voice.endPosition) {
+                    voice.active = false; continue;
                 }
 
                 const size_t index = static_cast<size_t>(voice.position);
                 const size_t next = std::min(index + 1, length - 1);
                 const float fraction = static_cast<float>(voice.position - static_cast<double>(index));
-                const float rawSample = sample.data[index] +
-                        (sample.data[next] - sample.data[index]) * fraction;
+                float rawSample = sample.data[index] + (sample.data[next] - sample.data[index]) * fraction;
+                if (voice.unison) {
+                    const size_t si = static_cast<size_t>(std::clamp(voice.secondaryPosition, 0.0, static_cast<double>(length - 1)));
+                    const size_t sn = std::min(si + 1, length - 1);
+                    const float sf = static_cast<float>(voice.secondaryPosition - static_cast<double>(si));
+                    rawSample += (sample.data[si] + (sample.data[sn] - sample.data[si]) * sf) * 0.42f;
+                }
 
                 // Short per-voice attack/release ramps prevent clicks when a voice
                 // starts or reaches the end of an arbitrary imported/recorded sample.
@@ -189,7 +219,11 @@ public:
                 }
                 const auto& padParameters = gPadParameters[static_cast<size_t>(voice.pad)];
                 const float padGain = padParameters.volume.load(std::memory_order_relaxed);
-                const float pitchRatio = padParameters.pitchRatio.load(std::memory_order_relaxed);
+                float pitchRatio = padParameters.pitchRatio.load(std::memory_order_relaxed);
+                if (voice.effect == 7) pitchRatio *= 2.0f;
+                else if (voice.effect == 8) pitchRatio *= 0.5f;
+                else if (voice.effect == 11) pitchRatio *= 1.5f;
+                else if (voice.effect == 12) pitchRatio *= 2.5f;
                 const auto& coefficients = filterCoefficients_[static_cast<size_t>(voice.pad)];
                 const float v3 = rawSample - voice.filterIc2;
                 const float v1 = coefficients.a1 * voice.filterIc1 + coefficients.a2 * v3;
@@ -200,6 +234,10 @@ public:
                 const double playbackIncrement = static_cast<double>(sample.sampleRate) /
                         static_cast<double>(outputRate_) * static_cast<double>(pitchRatio);
                 voice.position += voice.reverse ? -playbackIncrement : playbackIncrement;
+                if (voice.unison) {
+                    voice.secondaryPosition += playbackIncrement * (voice.effect == 6 ? 0.5 : 0.997);
+                    if (voice.secondaryPosition >= voice.endPosition) voice.secondaryPosition = voice.startPosition;
+                }
                 if (voice.reverse ? voice.position < voice.startPosition : voice.position >= voice.endPosition) voice.active = false;
             }
 
@@ -267,7 +305,22 @@ private:
             selected->endPosition = regionEnd;
         }
         selected->startPosition = selected->position;
-        selected->reverse = (gSelectedEffect.load(std::memory_order_acquire) == 15);
+        selected->effect = gActiveEffect.load(std::memory_order_acquire);
+        selected->reverse = (selected->effect == 15 || selected->effect == 11 || selected->effect == 12);
+        selected->unison = (selected->effect == 5 || selected->effect == 6);
+        selected->secondaryPosition = selected->position;
+        selected->loopRepeats = 0;
+        const double regionLength = selected->endPosition - selected->startPosition;
+        if (selected->effect >= 1 && selected->effect <= 4) {
+            const double fraction = selected->effect == 1 ? 1.0/16.0 : selected->effect == 2 ? 1.0/12.0 : selected->effect == 3 ? 0.25 : 0.125;
+            selected->loopStart = selected->startPosition;
+            selected->loopEnd = std::min(selected->endPosition, selected->startPosition + std::max(2.0, regionLength * fraction));
+            selected->loopRepeats = 15;
+        } else if (selected->effect == 9 || selected->effect == 10) {
+            selected->loopStart = selected->startPosition;
+            selected->loopEnd = std::min(selected->endPosition, selected->startPosition + std::max(2.0, regionLength / (selected->effect == 9 ? 4.0 : 3.0)));
+            selected->loopRepeats = selected->effect == 9 ? 3 : 2;
+        }
         if (selected->reverse) {
             selected->position = std::max(selected->startPosition, selected->endPosition - 1.0);
         }
@@ -459,5 +512,15 @@ Java_com_pd24gp_MainActivity_nativeGetCurrentStep(JNIEnv*, jclass) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetEffect(JNIEnv*, jclass, jint effectId) {
-    gSelectedEffect.store(std::clamp(static_cast<int>(effectId), 0, 16), std::memory_order_release);
+    if (gCallback) gCallback->setEffect(effectId);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetEffectEvent(JNIEnv*, jclass, jint pattern, jint effectId, jboolean writeEnabled) {
+    const int bounded = std::clamp(static_cast<int>(effectId), 1, 16);
+    if (!gCallback) return;
+    if (writeEnabled == JNI_TRUE) {
+        if (bounded == 16) gCallback->clearEffectEvents(pattern);
+        else gCallback->setEffectEvent(pattern, gCurrentStep.load(std::memory_order_acquire), bounded);
+    } else gCallback->setEffect(bounded);
 }
