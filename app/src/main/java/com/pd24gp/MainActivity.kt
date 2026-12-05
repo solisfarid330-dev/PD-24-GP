@@ -1679,7 +1679,8 @@ class MainActivity : Activity() {
                 nativeStopRecording()
                 while (true) {
                     val frames = nativeReadRecordedFrames(floats)
-                    if (frames <= 0) break
+                    if (frames < 0) { Thread.sleep(1); continue }
+                    if (frames == 0) break
                     val count = frames * 2
                     for (i in 0 until count) pcm[i] = (floats[i] * 32767f).toInt().coerceIn(-32768, 32767).toShort()
                     val encoded = lame.encode(pcm, 0, count)
@@ -1761,6 +1762,8 @@ class MainActivity : Activity() {
                         for (i in 0 until count) pcm[i] = (floats[i] * 32767f).toInt().coerceIn(-32768, 32767).toShort()
                         val encoded = lame.encode(pcm, 0, count)
                         if (encoded.isNotEmpty()) output.write(encoded)
+                    } else if (frames < 0) {
+                        Thread.sleep(1)
                     } else if (recordingStopRequested || !nativeIsRunning()) break
                     else {
                         if (nativeRecordingOverflow()) throw IllegalStateException("Recording buffer overflowed; try a shorter take")
