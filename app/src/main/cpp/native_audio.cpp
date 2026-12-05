@@ -121,6 +121,13 @@ public:
             gEffectSteps[static_cast<size_t>(destination)][static_cast<size_t>(step)].store(value, std::memory_order_release);
         }
     }
+    bool hasEffectEvents(int pattern) const {
+        if (pattern < 0 || pattern >= kPatternCount) return false;
+        for (const auto& event : gEffectSteps[static_cast<size_t>(pattern)]) {
+            if (event.load(std::memory_order_acquire) != 0) return true;
+        }
+        return false;
+    }
     void setPattern(int pattern) {
         if (pattern >= 0 && pattern < kPatternCount) {
             gActivePattern.store(pattern);
@@ -546,4 +553,9 @@ Java_com_pd24gp_MainActivity_nativeSetEffectEvent(JNIEnv*, jclass, jint pattern,
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeCopyEffectEvents(JNIEnv*, jclass, jint source, jint destination) {
     if (gCallback) gCallback->copyEffectEvents(source, destination);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_pd24gp_MainActivity_nativePatternHasEffectEvents(JNIEnv*, jclass, jint pattern) {
+    return (gCallback && gCallback->hasEffectEvents(pattern)) ? JNI_TRUE : JNI_FALSE;
 }
