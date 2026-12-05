@@ -63,6 +63,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeSetEffect(effectId: Int)
         @JvmStatic external fun nativeSetEffectEvent(pattern: Int, effectId: Int, writeEnabled: Boolean)
         @JvmStatic external fun nativeCopyEffectEvents(source: Int, destination: Int)
+        @JvmStatic external fun nativePatternHasEffectEvents(pattern: Int): Boolean
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
         @JvmStatic external fun nativeGetCurrentStep(): Int
     }
@@ -619,7 +620,8 @@ class MainActivity : Activity() {
             sampleStatus.text = "ALREADY ON PATTERN ${destination + 1}"
             return
         }
-        val hasContent = patternSteps[destination].any { track -> track.any { it } }
+        val hasContent = patternSteps[destination].any { track -> track.any { it } } ||
+                nativePatternHasEffectEvents(destination)
         val performCopy = {
             for (track in 0 until 16) {
                 for (step in 0 until 16) {
@@ -635,7 +637,7 @@ class MainActivity : Activity() {
         if (hasContent) {
             AlertDialog.Builder(this)
                 .setTitle("Overwrite pattern ${destination + 1}?")
-                .setMessage("This replaces all 16 tracks in pattern ${destination + 1} with a copy of pattern ${currentPattern + 1}.")
+                .setMessage("This replaces all note steps and stored effect events in pattern ${destination + 1} with a copy of pattern ${currentPattern + 1}.")
                 .setNegativeButton("CANCEL", null)
                 .setPositiveButton("COPY") { _, _ -> performCopy() }
                 .show()
