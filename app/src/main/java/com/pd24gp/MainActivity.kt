@@ -47,6 +47,8 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_AUDIO_FILE = 2401
         private const val REQUEST_MIC_PERMISSION = 2402
+        private const val REQUEST_EXPORT_PROJECT = 2403
+        private const val REQUEST_IMPORT_PROJECT = 2404
         private const val SAMPLE_RATE = 48000
         private const val MIC_CAPTURE_SECONDS = 2
         private const val PROJECT_MAGIC = 0x50443234
@@ -137,6 +139,7 @@ class MainActivity : Activity() {
     private val autosaveFile by lazy { File(projectDirectory, "autosave.pd24") }
     private var currentProjectName = "Untitled"
     private var projectPersistenceReady = false
+    private var pendingExportSnapshot: ProjectSnapshot? = null
     private val projectAutosaveRunnable = Runnable { enqueueAutosave() }
 
     private data class ProjectSnapshot(
@@ -621,26 +624,28 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun writeProjectData(out: DataOutputStream, snapshot: ProjectSnapshot) {
+        out.writeInt(PROJECT_MAGIC); out.writeInt(PROJECT_VERSION); out.writeUTF(snapshot.name)
+        out.writeInt(snapshot.tempo); out.writeInt(snapshot.selectedPad); out.writeInt(snapshot.currentPattern)
+        out.writeBoolean(snapshot.retrigger)
+        for (pad in 0 until 16) {
+            out.writeFloat(snapshot.pitch[pad]); out.writeInt(snapshot.volume[pad])
+            out.writeFloat(snapshot.cutoff[pad]); out.writeFloat(snapshot.resonance[pad])
+            out.writeFloat(snapshot.trimStart[pad]); out.writeFloat(snapshot.trimLength[pad])
+        }
+        for (p in 0 until 16) for (track in 0 until 16) for (step in 0 until 16) out.writeBoolean(snapshot.steps[p][track][step])
+        for (p in 0 until 16) for (step in 0 until 16) out.writeInt(snapshot.effects[p][step])
+        for (pad in 0 until 16) {
+            val data = snapshot.samples[pad]
+            out.writeInt(snapshot.sampleRates[pad]); out.writeInt(data.size)
+            for (sample in data) out.writeFloat(sample)
+        }
+    }
+
     private fun writeProjectFile(file: File, snapshot: ProjectSnapshot) {
         file.parentFile?.mkdirs()
         val temp = File(file.parentFile, file.name + ".tmp")
-        DataOutputStream(BufferedOutputStream(FileOutputStream(temp))).use { out ->
-            out.writeInt(PROJECT_MAGIC); out.writeInt(PROJECT_VERSION); out.writeUTF(snapshot.name)
-            out.writeInt(snapshot.tempo); out.writeInt(snapshot.selectedPad); out.writeInt(snapshot.currentPattern)
-            out.writeBoolean(snapshot.retrigger)
-            for (pad in 0 until 16) {
-                out.writeFloat(snapshot.pitch[pad]); out.writeInt(snapshot.volume[pad])
-                out.writeFloat(snapshot.cutoff[pad]); out.writeFloat(snapshot.resonance[pad])
-                out.writeFloat(snapshot.trimStart[pad]); out.writeFloat(snapshot.trimLength[pad])
-            }
-            for (p in 0 until 16) for (track in 0 until 16) for (step in 0 until 16) out.writeBoolean(snapshot.steps[p][track][step])
-            for (p in 0 until 16) for (step in 0 until 16) out.writeInt(snapshot.effects[p][step])
-            for (pad in 0 until 16) {
-                val data = snapshot.samples[pad]
-                out.writeInt(snapshot.sampleRates[pad]); out.writeInt(data.size)
-                for (sample in data) out.writeFloat(sample)
-            }
-        }
+        DataOutputStream(BufferedOutputStream(FileOutputStream(temp))).use { out -> writeProjectData(out, snapshot) }
         val backup = File(file.parentFile, file.name + ".bak")
         if (backup.exists()) backup.delete()
         if (file.exists() && !file.renameTo(backup)) {
@@ -655,44 +660,56 @@ class MainActivity : Activity() {
         backup.delete()
     }
 
-    private fun readProjectFile(file: File): ProjectSnapshot {
-        DataInputStream(BufferedInputStream(FileInputStream(file))).use { input ->
-            require(input.readInt() == PROJECT_MAGIC) { "Not a PD-24 GP project" }
-            require(input.readInt() == PROJECT_VERSION) { "Unsupported project version" }
-            val name = input.readUTF()
-            val tempo = input.readInt().also { require(it in 40..240) }
-            val selected = input.readInt().also { require(it in 0..15) }
-            val pattern = input.readInt().also { require(it in 0..15) }
-            val retrigger = input.readBoolean()
-            val pitch = FloatArray(16); val volume = IntArray(16); val cutoff = FloatArray(16)
-            val resonance = FloatArray(16); val trimStart = FloatArray(16); val trimLength = FloatArray(16)
-            for (pad in 0 until 16) {
-                pitch[pad] = input.readFloat().also { require(it in -12f..12f) }
-                volume[pad] = input.readInt().also { require(it in 0..100) }
-                cutoff[pad] = input.readFloat().also { require(it in 20f..20000f) }
-                resonance[pad] = input.readFloat().also { require(it in 0.5f..10f) }
-                trimStart[pad] = input.readFloat().also { require(it in 0f..0.99f) }
-                trimLength[pad] = input.readFloat().also { require(it in 0.01f..1f) }
-            }
-            val steps = Array(16) { Array(16) { BooleanArray(16) } }
-            for (p in 0 until 16) for (t in 0 until 16) for (st in 0 until 16) steps[p][t][st] = input.readBoolean()
-            val effects = Array(16) { IntArray(16) }
-            for (p in 0 until 16) for (st in 0 until 16) effects[p][st] = input.readInt().also { require(it in 0..15) }
-            val samples = Array(16) { FloatArray(0) }
-            val rates = IntArray(16) { SAMPLE_RATE }
-            var totalFrames = 0L
-            for (pad in 0 until 16) {
-                rates[pad] = input.readInt().also { require(it in 8000..192000) }
-                val count = input.readInt().also { require(it >= 0 && it <= MAX_PROJECT_SAMPLE_FRAMES) }
-                totalFrames += count
-                require(totalFrames <= MAX_PROJECT_SAMPLE_FRAMES.toLong()) { "Project exceeds the 40-second sample limit" }
-                samples[pad] = FloatArray(count) {
-                    input.readFloat().also { value -> require(value.isFinite() && value in -1.01f..1.01f) }
-                }
-            }
-            return ProjectSnapshot(name, tempo, selected, pattern, retrigger, pitch, volume, cutoff,
-                resonance, trimStart, trimLength, steps, effects, samples, rates)
+    private fun readProjectData(input: DataInputStream): ProjectSnapshot {
+        require(input.readInt() == PROJECT_MAGIC) { "Not a PD-24 GP project" }
+        require(input.readInt() == PROJECT_VERSION) { "Unsupported project version" }
+        val name = input.readUTF()
+        val tempo = input.readInt().also { require(it in 40..240) }
+        val selected = input.readInt().also { require(it in 0..15) }
+        val pattern = input.readInt().also { require(it in 0..15) }
+        val retrigger = input.readBoolean()
+        val pitch = FloatArray(16); val volume = IntArray(16); val cutoff = FloatArray(16)
+        val resonance = FloatArray(16); val trimStart = FloatArray(16); val trimLength = FloatArray(16)
+        for (pad in 0 until 16) {
+            pitch[pad] = input.readFloat().also { require(it in -12f..12f) }
+            volume[pad] = input.readInt().also { require(it in 0..100) }
+            cutoff[pad] = input.readFloat().also { require(it in 20f..20000f) }
+            resonance[pad] = input.readFloat().also { require(it in 0.5f..10f) }
+            trimStart[pad] = input.readFloat().also { require(it in 0f..0.99f) }
+            trimLength[pad] = input.readFloat().also { require(it in 0.01f..1f) }
         }
+        val steps = Array(16) { Array(16) { BooleanArray(16) } }
+        for (p in 0 until 16) for (t in 0 until 16) for (st in 0 until 16) steps[p][t][st] = input.readBoolean()
+        val effects = Array(16) { IntArray(16) }
+        for (p in 0 until 16) for (st in 0 until 16) effects[p][st] = input.readInt().also { require(it in 0..15) }
+        val samples = Array(16) { FloatArray(0) }
+        val rates = IntArray(16) { SAMPLE_RATE }
+        var totalFrames = 0L
+        for (pad in 0 until 16) {
+            rates[pad] = input.readInt().also { require(it in 8000..192000) }
+            val count = input.readInt().also { require(it >= 0 && it <= MAX_PROJECT_SAMPLE_FRAMES) }
+            totalFrames += count
+            require(totalFrames <= MAX_PROJECT_SAMPLE_FRAMES.toLong()) { "Project exceeds the 40-second sample limit" }
+            samples[pad] = FloatArray(count) {
+                input.readFloat().also { value -> require(value.isFinite() && value in -1.01f..1.01f) }
+            }
+        }
+        return ProjectSnapshot(name, tempo, selected, pattern, retrigger, pitch, volume, cutoff,
+            resonance, trimStart, trimLength, steps, effects, samples, rates)
+    }
+
+    private fun readProjectFile(file: File): ProjectSnapshot {
+        DataInputStream(BufferedInputStream(FileInputStream(file))).use { input -> return readProjectData(input) }
+    }
+
+    private fun readProjectUri(uri: Uri): ProjectSnapshot {
+        val stream = contentResolver.openInputStream(uri) ?: throw IllegalStateException("Could not open selected project")
+        DataInputStream(BufferedInputStream(stream)).use { input -> return readProjectData(input) }
+    }
+
+    private fun exportProjectUri(uri: Uri, snapshot: ProjectSnapshot) {
+        val stream = contentResolver.openOutputStream(uri, "wt") ?: throw IllegalStateException("Could not create project file")
+        DataOutputStream(BufferedOutputStream(stream)).use { output -> writeProjectData(output, snapshot) }
     }
 
     private fun applyProjectSnapshot(snapshot: ProjectSnapshot) {
@@ -739,8 +756,13 @@ class MainActivity : Activity() {
 
     private fun showProjectMenu() {
         AlertDialog.Builder(this).setTitle("PROJECTS • $currentProjectName")
-            .setItems(arrayOf("SAVE PROJECT AS…", "LOAD PROJECT")) { _, choice ->
-                if (choice == 0) promptSaveProject() else showLoadProject()
+            .setItems(arrayOf("SAVE PROJECT AS…", "LOAD PROJECT", "EXPORT PROJECT…", "IMPORT PROJECT…")) { _, choice ->
+                when (choice) {
+                    0 -> promptSaveProject()
+                    1 -> showLoadProject()
+                    2 -> beginExportProject()
+                    3 -> beginImportProject()
+                }
             }.setNegativeButton("CLOSE", null).show()
     }
 
@@ -773,6 +795,63 @@ class MainActivity : Activity() {
                     }
                 }
             }.show()
+    }
+
+    private fun beginExportProject() {
+        val snapshot = try { captureProjectSnapshot() } catch (error: Exception) {
+            Toast.makeText(this, error.message ?: "Could not prepare project", Toast.LENGTH_LONG).show()
+            return
+        }
+        pendingExportSnapshot = snapshot
+        val safeName = currentProjectName.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "PD24_Project" }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/vnd.pd24gp.project"
+            putExtra(Intent.EXTRA_TITLE, "$safeName.pd24")
+        }
+        startActivityForResult(intent, REQUEST_EXPORT_PROJECT)
+    }
+
+    private fun beginImportProject() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/vnd.pd24gp.project", "application/octet-stream"))
+        }
+        startActivityForResult(intent, REQUEST_IMPORT_PROJECT)
+    }
+
+    private fun importProjectFromUri(uri: Uri) {
+        Toast.makeText(this, "Reading project…", Toast.LENGTH_SHORT).show()
+        projectExecutor.execute {
+            try {
+                val snapshot = readProjectUri(uri)
+                runOnUiThread {
+                    AlertDialog.Builder(this)
+                        .setTitle("IMPORT PROJECT?")
+                        .setMessage("Import “${snapshot.name}” and replace the current working session? Your current session is autosaved first.")
+                        .setNegativeButton("CANCEL", null)
+                        .setPositiveButton("IMPORT") { _, _ ->
+                            enqueueAutosave()
+                            try {
+                                applyProjectSnapshot(snapshot)
+                                val started = nativeStart()
+                                refreshAudioStatus(!started)
+                                projectPersistenceReady = true
+                                scheduleProjectAutosave(0)
+                                sampleStatus.text = "PROJECT IMPORTED • ${snapshot.name}"
+                                Toast.makeText(this, "Imported project: ${snapshot.name}", Toast.LENGTH_SHORT).show()
+                            } catch (error: Exception) {
+                                Toast.makeText(this, error.message ?: "Could not apply project", Toast.LENGTH_LONG).show()
+                            }
+                        }.show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Import failed: ${error.message ?: "Invalid project file"}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     private fun showLoadProject() {
@@ -925,8 +1004,31 @@ class MainActivity : Activity() {
     @Deprecated("Use Activity Result APIs in a later UI cleanup")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_AUDIO_FILE || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQUEST_EXPORT_PROJECT) pendingExportSnapshot = null
+            return
+        }
         val uri = data?.data ?: return
+        if (requestCode == REQUEST_EXPORT_PROJECT) {
+            val snapshot = pendingExportSnapshot
+            pendingExportSnapshot = null
+            if (snapshot == null) return
+            Toast.makeText(this, "Exporting project…", Toast.LENGTH_SHORT).show()
+            projectExecutor.execute {
+                try {
+                    exportProjectUri(uri, snapshot)
+                    runOnUiThread { Toast.makeText(this, "Project exported: ${snapshot.name}", Toast.LENGTH_LONG).show() }
+                } catch (error: Exception) {
+                    runOnUiThread { Toast.makeText(this, "Export failed: ${error.message ?: "Storage error"}", Toast.LENGTH_LONG).show() }
+                }
+            }
+            return
+        }
+        if (requestCode == REQUEST_IMPORT_PROJECT) {
+            importProjectFromUri(uri)
+            return
+        }
+        if (requestCode != REQUEST_AUDIO_FILE) return
         importButton.isEnabled = false
         sampleStatus.text = "DECODING AUDIO…"
         decoderExecutor.execute {
