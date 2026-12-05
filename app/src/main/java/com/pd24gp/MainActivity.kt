@@ -148,6 +148,7 @@ class MainActivity : Activity() {
     @Volatile private var activityDestroyed = false
     private var performanceTempFile: File? = null
     private lateinit var performanceRecordButton: Button
+    private lateinit var sampleManagerButton: Button
     private val projectDirectory by lazy { File(filesDir, "projects") }
     private val autosaveFile by lazy { File(projectDirectory, "autosave.pd24") }
     private var currentProjectName = "Untitled"
