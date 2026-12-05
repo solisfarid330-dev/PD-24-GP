@@ -183,8 +183,12 @@ public:
                     }
                 }
                 const int rhythmEffect = gActiveEffect.load(std::memory_order_relaxed);
-                currentStep_ = (currentStep_ + 1) % (rhythmEffect == 13 ? 12 : kStepCount);
-                framesUntilNextStep_ += (rhythmEffect == 14 ? framesPerStep * 0.5 : framesPerStep);
+                // 6/8 quantise keeps all 16 pattern steps, fitting them into a 12-sixteenth
+                // (three-quarter-note) cycle. This changes the rhythmic duration,
+                // not the number of steps or the pattern data.
+                currentStep_ = (currentStep_ + 1) % kStepCount;
+                const double stepScale = rhythmEffect == 13 ? 0.75 : (rhythmEffect == 14 ? 0.5 : 1.0);
+                framesUntilNextStep_ += framesPerStep * stepScale;
             }
             if (sequencerActive) framesUntilNextStep_ -= 1.0;
 
