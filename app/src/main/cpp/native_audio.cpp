@@ -604,10 +604,18 @@ Java_com_pd24gp_MainActivity_nativeSetStoredEffectEvent(JNIEnv*, jclass, jint pa
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeCopyEffectEvents(JNIEnv*, jclass, jint source, jint destination) {
-    if (gCallback) gCallback->copyEffectEvents(source, destination);
+    if (source < 0 || source >= kPatternCount || destination < 0 || destination >= kPatternCount) return;
+    for (int step = 0; step < kStepCount; ++step) {
+        const int value = gEffectSteps[static_cast<size_t>(source)][static_cast<size_t>(step)].load(std::memory_order_acquire);
+        gEffectSteps[static_cast<size_t>(destination)][static_cast<size_t>(step)].store(value, std::memory_order_release);
+    }
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_pd24gp_MainActivity_nativePatternHasEffectEvents(JNIEnv*, jclass, jint pattern) {
-    return (gCallback && gCallback->hasEffectEvents(pattern)) ? JNI_TRUE : JNI_FALSE;
+    if (pattern < 0 || pattern >= kPatternCount) return JNI_FALSE;
+    for (const auto& event : gEffectSteps[static_cast<size_t>(pattern)]) {
+        if (event.load(std::memory_order_acquire) != 0) return JNI_TRUE;
+    }
+    return JNI_FALSE;
 }
