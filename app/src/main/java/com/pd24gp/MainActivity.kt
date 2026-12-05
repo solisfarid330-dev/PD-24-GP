@@ -582,6 +582,218 @@ class MainActivity : Activity() {
         uiHandler.post(stepIndicatorUpdater)
     }
 
+
+    private fun scheduleProjectAutosave(delayMs: Long = 1200L) {
+        if (!projectPersistenceReady) return
+        uiHandler.removeCallbacks(projectAutosaveRunnable)
+        uiHandler.postDelayed(projectAutosaveRunnable, delayMs)
+    }
+
+    private fun captureProjectSnapshot(name: String = currentProjectName): ProjectSnapshot {
+        val samples = Array(16) { pad -> nativeGetSample(pad) }
+        val totalFrames = samples.sumOf { it.size.toLong() }
+        require(totalFrames <= MAX_PROJECT_SAMPLE_FRAMES.toLong()) {
+            "Project samples exceed the 40-second shared memory limit"
+        }
+        val effects = Array(16) { pattern -> IntArray(16) { step -> nativeGetStoredEffectEvent(pattern, step) } }
+        val steps = Array(16) { pattern -> Array(16) { track -> patternSteps[pattern][track].clone() } }
+        return ProjectSnapshot(
+            name, tempoBpm, selectedPad, currentPattern,
+            getSharedPreferences("pd24_settings", MODE_PRIVATE).getBoolean("retrigger_mode", false),
+            padPitchSemitones.clone(), padVolume.clone(), padFilterCutoff.clone(),
+            padFilterResonance.clone(), padTrimStart.clone(), padTrimLength.clone(),
+            steps, effects, samples, IntArray(16) { pad -> nativeGetSampleRateForPad(pad) }
+        )
+    }
+
+    private fun writeProjectFile(file: File, snapshot: ProjectSnapshot) {
+        file.parentFile?.mkdirs()
+        val temp = File(file.parentFile, file.name + ".tmp")
+        DataOutputStream(BufferedOutputStream(FileOutputStream(temp))).use { out ->
+            out.writeInt(PROJECT_MAGIC); out.writeInt(PROJECT_VERSION); out.writeUTF(snapshot.name)
+            out.writeInt(snapshot.tempo); out.writeInt(snapshot.selectedPad); out.writeInt(snapshot.currentPattern)
+            out.writeBoolean(snapshot.retrigger)
+            for (pad in 0 until 16) {
+                out.writeFloat(snapshot.pitch[pad]); out.writeInt(snapshot.volume[pad])
+                out.writeFloat(snapshot.cutoff[pad]); out.writeFloat(snapshot.resonance[pad])
+                out.writeFloat(snapshot.trimStart[pad]); out.writeFloat(snapshot.trimLength[pad])
+            }
+            for (p in 0 until 16) for (track in 0 until 16) for (step in 0 until 16) out.writeBoolean(snapshot.steps[p][track][step])
+            for (p in 0 until 16) for (step in 0 until 16) out.writeInt(snapshot.effects[p][step])
+            for (pad in 0 until 16) {
+                val data = snapshot.samples[pad]
+                out.writeInt(snapshot.sampleRates[pad]); out.writeInt(data.size)
+                for (sample in data) out.writeFloat(sample)
+            }
+        }
+        val backup = File(file.parentFile, file.name + ".bak")
+        if (backup.exists()) backup.delete()
+        if (file.exists() && !file.renameTo(backup)) {
+            temp.delete()
+            throw IllegalStateException("Could not protect the previous project file")
+        }
+        if (!temp.renameTo(file)) {
+            if (backup.exists()) backup.renameTo(file)
+            temp.delete()
+            throw IllegalStateException("Could not finish saving the project")
+        }
+        backup.delete()
+    }
+
+    private fun readProjectFile(file: File): ProjectSnapshot {
+        DataInputStream(BufferedInputStream(FileInputStream(file))).use { input ->
+            require(input.readInt() == PROJECT_MAGIC) { "Not a PD-24 GP project" }
+            require(input.readInt() == PROJECT_VERSION) { "Unsupported project version" }
+            val name = input.readUTF()
+            val tempo = input.readInt().also { require(it in 40..240) }
+            val selected = input.readInt().also { require(it in 0..15) }
+            val pattern = input.readInt().also { require(it in 0..15) }
+            val retrigger = input.readBoolean()
+            val pitch = FloatArray(16); val volume = IntArray(16); val cutoff = FloatArray(16)
+            val resonance = FloatArray(16); val trimStart = FloatArray(16); val trimLength = FloatArray(16)
+            for (pad in 0 until 16) {
+                pitch[pad] = input.readFloat().also { require(it in -12f..12f) }
+                volume[pad] = input.readInt().also { require(it in 0..100) }
+                cutoff[pad] = input.readFloat().also { require(it in 20f..20000f) }
+                resonance[pad] = input.readFloat().also { require(it in 0.5f..10f) }
+                trimStart[pad] = input.readFloat().also { require(it in 0f..0.99f) }
+                trimLength[pad] = input.readFloat().also { require(it in 0.01f..1f) }
+            }
+            val steps = Array(16) { Array(16) { BooleanArray(16) } }
+            for (p in 0 until 16) for (t in 0 until 16) for (st in 0 until 16) steps[p][t][st] = input.readBoolean()
+            val effects = Array(16) { IntArray(16) }
+            for (p in 0 until 16) for (st in 0 until 16) effects[p][st] = input.readInt().also { require(it in 0..15) }
+            val samples = Array(16) { FloatArray(0) }
+            val rates = IntArray(16) { SAMPLE_RATE }
+            var totalFrames = 0L
+            for (pad in 0 until 16) {
+                rates[pad] = input.readInt().also { require(it in 8000..192000) }
+                val count = input.readInt().also { require(it >= 0 && it <= MAX_PROJECT_SAMPLE_FRAMES) }
+                totalFrames += count
+                require(totalFrames <= MAX_PROJECT_SAMPLE_FRAMES.toLong()) { "Project exceeds the 40-second sample limit" }
+                samples[pad] = FloatArray(count) {
+                    input.readFloat().also { value -> require(value.isFinite() && value in -1.01f..1.01f) }
+                }
+            }
+            return ProjectSnapshot(name, tempo, selected, pattern, retrigger, pitch, volume, cutoff,
+                resonance, trimStart, trimLength, steps, effects, samples, rates)
+        }
+    }
+
+    private fun applyProjectSnapshot(snapshot: ProjectSnapshot) {
+        nativeStop()
+        tempoBpm = snapshot.tempo; selectedPad = snapshot.selectedPad; currentPattern = snapshot.currentPattern
+        currentProjectName = snapshot.name; sequencerPlaying = false; sequencerEditMode = false; armedControl = null
+        for (pad in 0 until 16) {
+            padPitchSemitones[pad] = snapshot.pitch[pad]; padVolume[pad] = snapshot.volume[pad]
+            padFilterCutoff[pad] = snapshot.cutoff[pad]; padFilterResonance[pad] = snapshot.resonance[pad]
+            padTrimStart[pad] = snapshot.trimStart[pad]; padTrimLength[pad] = snapshot.trimLength[pad]
+            loadedPads[pad] = if (snapshot.samples[pad].isNotEmpty()) {
+                nativeLoadSample(pad, snapshot.samples[pad], snapshot.sampleRates[pad])
+            } else { nativeClearSample(pad); false }
+            nativeSetPadTone(pad, padPitchSemitones[pad], padVolume[pad] / 100f)
+            nativeSetPadFilter(pad, padFilterCutoff[pad], padFilterResonance[pad])
+            nativeSetPadTrim(pad, padTrimStart[pad], padTrimLength[pad])
+        }
+        for (p in 0 until 16) for (track in 0 until 16) for (step in 0 until 16) {
+            patternSteps[p][track][step] = snapshot.steps[p][track][step]
+            nativeSetStep(p, track, step, snapshot.steps[p][track][step])
+        }
+        for (p in 0 until 16) for (step in 0 until 16) nativeSetStoredEffectEvent(p, step, snapshot.effects[p][step])
+        nativeSetPattern(currentPattern); nativeSetTempo(tempoBpm); nativeSetSequencerPlaying(false)
+        nativeSetRetriggerMode(snapshot.retrigger)
+        getSharedPreferences("pd24_settings", MODE_PRIVATE).edit().putBoolean("retrigger_mode", snapshot.retrigger).apply()
+        patternReadout.text = "PATTERN ${String.format("%02d", currentPattern + 1)} / 16"
+        tempoReadout.text = "$tempoBpm BPM"
+        refreshToneControls(); refreshPadVisuals(); refreshControlState(); updateSampleCount()
+    }
+
+    private fun enqueueAutosave() {
+        if (!projectPersistenceReady) return
+        val snapshot = try { captureProjectSnapshot() } catch (error: Exception) {
+            runOnUiThread { sampleStatus.text = "AUTOSAVE FAILED • ${error.message ?: "PROJECT TOO LARGE"}" }
+            return
+        }
+        projectExecutor.execute {
+            try { writeProjectFile(autosaveFile, snapshot) }
+            catch (error: Exception) {
+                runOnUiThread { sampleStatus.text = "AUTOSAVE FAILED • ${error.message ?: "STORAGE ERROR"}" }
+            }
+        }
+    }
+
+    private fun showProjectMenu() {
+        AlertDialog.Builder(this).setTitle("PROJECTS • $currentProjectName")
+            .setItems(arrayOf("SAVE PROJECT AS…", "LOAD PROJECT")) { _, choice ->
+                if (choice == 0) promptSaveProject() else showLoadProject()
+            }.setNegativeButton("CLOSE", null).show()
+    }
+
+    private fun promptSaveProject() {
+        val field = EditText(this).apply {
+            setText(currentProjectName); hint = "Project name"; inputType = InputType.TYPE_CLASS_TEXT; selectAll()
+        }
+        AlertDialog.Builder(this).setTitle("SAVE PROJECT")
+            .setMessage("Save samples, patterns, effects and sound settings on this device.")
+            .setView(field).setNegativeButton("CANCEL", null)
+            .setPositiveButton("SAVE") { _, _ ->
+                val name = field.text.toString().trim().replace(Regex("[^A-Za-z0-9 _-]"), "_").take(40)
+                if (name.isBlank()) {
+                    Toast.makeText(this, "Enter a project name", Toast.LENGTH_SHORT).show()
+                } else {
+                    val snapshot = try { captureProjectSnapshot(name) } catch (error: Exception) {
+                        Toast.makeText(this, error.message ?: "Could not save project", Toast.LENGTH_LONG).show()
+                        return@setPositiveButton
+                    }
+                    currentProjectName = name
+                    val safeName = name.replace(Regex("[ ]+"), "_")
+                    val target = File(projectDirectory, "$safeName.pd24")
+                    projectExecutor.execute {
+                        try {
+                            writeProjectFile(target, snapshot); writeProjectFile(autosaveFile, snapshot)
+                            runOnUiThread { Toast.makeText(this, "Saved project: $name", Toast.LENGTH_SHORT).show() }
+                        } catch (error: Exception) {
+                            runOnUiThread { Toast.makeText(this, error.message ?: "Project save failed", Toast.LENGTH_LONG).show() }
+                        }
+                    }
+                }
+            }.show()
+    }
+
+    private fun showLoadProject() {
+        val files = projectDirectory.listFiles()?.filter {
+            it.isFile && it.extension == "pd24" && it.name != autosaveFile.name
+        }?.sortedBy { it.name.lowercase(Locale.US) } ?: emptyList()
+        if (files.isEmpty()) {
+            Toast.makeText(this, "No saved projects yet. Use SAVE PROJECT AS first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("LOAD PROJECT")
+            .setItems(files.map { it.nameWithoutExtension }.toTypedArray()) { _, which ->
+                val file = files[which]
+                Toast.makeText(this, "Loading ${file.nameWithoutExtension}…", Toast.LENGTH_SHORT).show()
+                projectExecutor.execute {
+                    try {
+                        val snapshot = readProjectFile(file)
+                        runOnUiThread {
+                            try {
+                                applyProjectSnapshot(snapshot)
+                                val started = nativeStart()
+                                refreshAudioStatus(!started)
+                                projectPersistenceReady = true
+                                scheduleProjectAutosave(0)
+                                sampleStatus.text = "PROJECT LOADED • ${snapshot.name}"
+                            } catch (error: Exception) {
+                                Toast.makeText(this, error.message ?: "Could not restore project", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread { Toast.makeText(this, error.message ?: "Project file is damaged", Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }.setNegativeButton("CANCEL", null).show()
+    }
+
     private fun showPlaybackSettings() {
         val preferences = getSharedPreferences("pd24_settings", MODE_PRIVATE)
         val retrigger = preferences.getBoolean("retrigger_mode", false)
