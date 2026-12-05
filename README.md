@@ -34,3 +34,5 @@ To build locally, use Android Studio with the Android SDK, NDK, and CMake versio
 
 - [Audio engine technical specification](docs/specifications/audio-engine.md)
 - [Development foundation](docs/development-foundation.md)
+
+- Reset to defaults: restores the original starter sample bank and instrument defaults while preserving named saved projects and exported backups.
