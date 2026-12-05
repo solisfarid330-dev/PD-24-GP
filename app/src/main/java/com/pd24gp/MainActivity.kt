@@ -28,6 +28,13 @@ import android.widget.TextView
 import android.widget.SeekBar
 import android.text.InputType
 import java.util.Locale
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import android.widget.Toast
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -42,6 +49,9 @@ class MainActivity : Activity() {
         private const val REQUEST_MIC_PERMISSION = 2402
         private const val SAMPLE_RATE = 48000
         private const val MIC_CAPTURE_SECONDS = 2
+        private const val PROJECT_MAGIC = 0x50443234
+        private const val PROJECT_VERSION = 1
+        private const val MAX_PROJECT_SAMPLE_FRAMES = SAMPLE_RATE * 40
         init { System.loadLibrary("pd24_audio") }
 
         @JvmStatic external fun nativeStart(): Boolean
@@ -52,6 +62,8 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeSetPadFilter(pad: Int, cutoffHz: Float, resonanceQ: Float)
         @JvmStatic external fun nativeSetPadTrim(pad: Int, startFraction: Float, lengthFraction: Float)
         @JvmStatic external fun nativeLoadSample(pad: Int, samples: FloatArray, sampleRate: Int): Boolean
+        @JvmStatic external fun nativeGetSample(pad: Int): FloatArray
+        @JvmStatic external fun nativeGetSampleRateForPad(pad: Int): Int
         @JvmStatic external fun nativeClearSample(pad: Int): Boolean
         @JvmStatic external fun nativeIsRunning(): Boolean
         @JvmStatic external fun nativeSampleRate(): Int
@@ -63,6 +75,8 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeSetEffect(effectId: Int)
         @JvmStatic external fun nativeSetEffectEvent(pattern: Int, step: Int, effectId: Int, writeEnabled: Boolean)
         @JvmStatic external fun nativeCopyEffectEvents(source: Int, destination: Int)
+        @JvmStatic external fun nativeGetStoredEffectEvent(pattern: Int, step: Int): Int
+        @JvmStatic external fun nativeSetStoredEffectEvent(pattern: Int, step: Int, effectId: Int)
         @JvmStatic external fun nativePatternHasEffectEvents(pattern: Int): Boolean
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
         @JvmStatic external fun nativeGetCurrentStep(): Int
@@ -118,6 +132,20 @@ class MainActivity : Activity() {
     private var sequencerPlaying = false
     private val patternSteps = Array(16) { Array(16) { BooleanArray(16) } }
     private val decoderExecutor = Executors.newSingleThreadExecutor()
+    private val projectExecutor = Executors.newSingleThreadExecutor()
+    private val projectDirectory by lazy { File(filesDir, "projects") }
+    private val autosaveFile by lazy { File(projectDirectory, "autosave.pd24") }
+    private var currentProjectName = "Untitled"
+    private var projectPersistenceReady = false
+    private val projectAutosaveRunnable = Runnable { enqueueAutosave() }
+
+    private data class ProjectSnapshot(
+        val name: String, val tempo: Int, val selectedPad: Int, val currentPattern: Int,
+        val retrigger: Boolean, val pitch: FloatArray, val volume: IntArray,
+        val cutoff: FloatArray, val resonance: FloatArray, val trimStart: FloatArray,
+        val trimLength: FloatArray, val steps: Array<Array<BooleanArray>>,
+        val effects: Array<IntArray>, val samples: Array<FloatArray>, val sampleRates: IntArray
+    )
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
@@ -144,10 +172,15 @@ class MainActivity : Activity() {
             setTextColor(Color.LTGRAY); letterSpacing = 0.16f
         }, LinearLayout.LayoutParams(0, dp(30), 1f))
         subtitleRow.addView(Button(this).apply {
+            text = "PROJECTS"; textSize = 9f; isAllCaps = false
+            minHeight = 0; minimumHeight = 0; setPadding(dp(2), 0, dp(2), 0)
+            setOnClickListener { showProjectMenu() }
+        }, LinearLayout.LayoutParams(dp(76), dp(28)))
+        subtitleRow.addView(Button(this).apply {
             text = "SETTINGS"; textSize = 9f; isAllCaps = false
             minHeight = 0; minimumHeight = 0; setPadding(dp(3), 0, dp(3), 0)
             setOnClickListener { showPlaybackSettings() }
-        }, LinearLayout.LayoutParams(dp(78), dp(28)))
+        }, LinearLayout.LayoutParams(dp(76), dp(28)))
         root.addView(subtitleRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)).apply { bottomMargin = dp(4) })
         root.addView(TextView(this).apply {
             text = "SAMPLE DECK"; gravity = Gravity.CENTER; textSize = 14f
