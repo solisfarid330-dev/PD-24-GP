@@ -54,7 +54,10 @@ A four-voice shared pool is a provisional hypothesis, not a confirmed hardware s
 - Named projects can be saved and loaded from the PROJECTS menu. Loading replaces the current working session; the loaded project is then autosaved as the active session.
 - Project writes use a temporary file and backup/rename replacement so an interrupted write is less likely to destroy the previous saved version.
 - The initial project format enforces the planned approximately 40-second shared sample-memory limit. Project files remain separate from future MP3 performance renders.
-- This is the first persistence milestone. Explicit project export/import to user-selected external storage, project deletion/renaming, and backup/restore UX remain future work.
+- Project export uses Android Storage Access Framework (`ACTION_CREATE_DOCUMENT`) to write the same versioned `.pd24` format to a user-selected destination, such as Downloads or cloud-backed document providers. Export is independent of app-private named saves.
+- Project import uses `ACTION_OPEN_DOCUMENT`, validates the complete file and sample-memory limit before changing the active session, then asks the user to confirm replacement. The previous working session is autosaved before applying the imported snapshot; the imported project becomes the active autosaved session.
+- Export/import run off the UI thread and do not require broad storage permissions. Project files can be copied or shared like other documents.
+- Project deletion/renaming UX remains future work.
 
 ## Explicitly deferred
 
