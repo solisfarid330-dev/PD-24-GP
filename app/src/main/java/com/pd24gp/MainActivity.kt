@@ -575,7 +575,9 @@ class MainActivity : Activity() {
             setOnClickListener { action() }
         }
         importButton = compactButton("IMPORT AUDIO", ::chooseAudioFile)
-        sampleActions.addView(importButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
+        performanceRecordButton = compactButton("PERF REC") { togglePerformanceRecording() }
+        sampleActions.addView(importButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(3) })
+        sampleActions.addView(performanceRecordButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3) })
         root.addView(sampleActions)
 
         audioStatus = TextView(this).apply {
@@ -1597,10 +1599,14 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         uiHandler.removeCallbacks(stepIndicatorUpdater)
         uiHandler.removeCallbacks(projectAutosaveRunnable)
+        activityDestroyed = true
+        recordingStopRequested = true
+        nativeStopRecording()
         if (projectPersistenceReady) enqueueAutosave()
         nativeStop()
         decoderExecutor.shutdown()
         projectExecutor.shutdown()
+        recordingExecutor.shutdown()
         super.onDestroy()
     }
 }
