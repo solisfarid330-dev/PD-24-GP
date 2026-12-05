@@ -334,6 +334,7 @@ class MainActivity : Activity() {
                             // When stopped, use step 1 so the event has a predictable location.
                             val effectStep = if (sequencerPlaying) nativeGetCurrentStep().coerceIn(0, 15) else 0
                             nativeSetEffectEvent(currentPattern, effectStep, selectedEffect, sequencerEditMode)
+                            if (sequencerEditMode) scheduleProjectAutosave()
                             armedControl = null
                             padStatus.text = "FX SELECTED: " + selectedEffect.toString().padStart(2, '0')
                             sampleStatus.text = if (sequencerEditMode) {
@@ -356,6 +357,7 @@ class MainActivity : Activity() {
                         }
                         "PATTERN" -> {
                             currentPattern = index; nativeSetPattern(currentPattern); armedControl = null
+                            scheduleProjectAutosave()
                             patternReadout.text = "PATTERN ${String.format("%02d", currentPattern + 1)} / 16"
                             padStatus.text = "PATTERN SELECTED: ${currentPattern + 1}"
                             sampleStatus.text = "PATTERN ${currentPattern + 1} • 16 STEPS"
@@ -396,6 +398,7 @@ class MainActivity : Activity() {
                                 val enabled = !patternSteps[currentPattern][selectedPad][index]
                                 patternSteps[currentPattern][selectedPad][index] = enabled
                                 nativeSetStep(currentPattern, selectedPad, index, enabled)
+                                scheduleProjectAutosave()
                                 padStatus.text = "PATTERN ${currentPattern + 1} • SOUND ${selectedPad + 1} • STEP ${index + 1}"
                                 sampleStatus.text = if (enabled) "STEP ${index + 1} ENABLED" else "STEP ${index + 1} CLEARED"
                             } else {
@@ -500,7 +503,7 @@ class MainActivity : Activity() {
                 }
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) { scheduleProjectAutosave() }
         })
         volumeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -521,7 +524,7 @@ class MainActivity : Activity() {
                 }
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) { scheduleProjectAutosave() }
         })
         tonePanel.addView(toneRow("A  PITCH", pitchSlider, pitchValue))
         tonePanel.addView(toneRow("B  VOLUME", volumeSlider, volumeValue))
@@ -573,12 +576,24 @@ class MainActivity : Activity() {
         root.addView(audioControls)
         setContentView(root)
 
-        loadStarterBank()
+        val restored = try {
+            if (autosaveFile.exists()) {
+                applyProjectSnapshot(readProjectFile(autosaveFile))
+                true
+            } else false
+        } catch (error: Exception) {
+            Toast.makeText(this, "Project recovery failed: ${error.message ?: "invalid project"}", Toast.LENGTH_LONG).show()
+            false
+        }
+        if (!restored) loadStarterBank()
         nativeSetRetriggerMode(getSharedPreferences("pd24_settings", MODE_PRIVATE).getBoolean("retrigger_mode", false))
+        nativeSetTempo(tempoBpm)
         refreshToneControls()
         val started = nativeStart()
         refreshAudioStatus(!started)
         updateSampleCount()
+        projectPersistenceReady = true
+        if (!restored) scheduleProjectAutosave(500)
         uiHandler.post(stepIndicatorUpdater)
     }
 
@@ -804,6 +819,7 @@ class MainActivity : Activity() {
                 preferences.edit().putBoolean("retrigger_mode", enabled).apply()
                 nativeSetRetriggerMode(enabled)
                 sampleStatus.text = if (enabled) "PLAYBACK: RETRIGGER" else "PLAYBACK: OVERLAP"
+                scheduleProjectAutosave()
                 dialog.dismiss()
             }
             .setNegativeButton("CLOSE", null)
@@ -865,6 +881,7 @@ class MainActivity : Activity() {
         tempoReadout.text = "$tempoBpm BPM"
         nativeSetTempo(tempoBpm)
         if (sequencerPlaying) sampleStatus.text = "PATTERN ${currentPattern + 1} PLAYING • ${tempoBpm} BPM"
+        scheduleProjectAutosave()
     }
 
     private fun copyPatternTo(destination: Int) {
@@ -883,6 +900,7 @@ class MainActivity : Activity() {
                 }
             }
             nativeCopyEffectEvents(currentPattern, destination)
+            scheduleProjectAutosave()
             sampleStatus.text = "PATTERN ${currentPattern + 1} COPIED TO ${destination + 1}"
             refreshPadVisuals()
         }
@@ -923,6 +941,7 @@ class MainActivity : Activity() {
                             loadedPads[selectedPad] = true
                             sampleStatus.text = "LOADED: ${decoded.samples.size} FRAMES  •  ${decoded.sampleRate} HZ"
                             padStatus.text = "SAMPLE ASSIGNED TO PAD ${selectedPad + 1}"
+                            scheduleProjectAutosave()
                         } else {
                             sampleStatus.text = "SAMPLE LOAD FAILED"
                             Toast.makeText(this, "Could not load sample", Toast.LENGTH_LONG).show()
@@ -1272,6 +1291,7 @@ class MainActivity : Activity() {
                     val loaded = nativeLoadSample(selectedPad, samples, SAMPLE_RATE)
                     val restarted = nativeStart()
                     loadedPads[selectedPad] = loaded
+                    if (loaded) scheduleProjectAutosave()
                     sampleStatus.text = if (loaded) "MIC SAMPLE SAVED TO PAD ${selectedPad + 1}" else "SAMPLE LOAD FAILED"
                     refreshAudioStatus(!restarted)
                     updateSampleCount()
@@ -1350,7 +1370,10 @@ class MainActivity : Activity() {
                 nativeStop()
                 val cleared = nativeClearSample(selectedPad)
                 val restarted = nativeStart()
-                if (cleared) loadedPads[selectedPad] = false
+                if (cleared) {
+                    loadedPads[selectedPad] = false
+                    scheduleProjectAutosave()
+                }
                 sampleStatus.text = if (cleared) "PAD " + (selectedPad + 1) + " CLEARED" else "COULD NOT CLEAR PAD"
                 refreshAudioStatus(!restarted)
                 updateSampleCount()
@@ -1374,10 +1397,18 @@ class MainActivity : Activity() {
         stopAudioButton.isEnabled = running
     }
 
+    override fun onPause() {
+        if (projectPersistenceReady) scheduleProjectAutosave(0)
+        super.onPause()
+    }
+
     override fun onDestroy() {
         uiHandler.removeCallbacks(stepIndicatorUpdater)
+        uiHandler.removeCallbacks(projectAutosaveRunnable)
+        if (projectPersistenceReady) enqueueAutosave()
         nativeStop()
         decoderExecutor.shutdown()
+        projectExecutor.shutdown()
         super.onDestroy()
     }
 }
