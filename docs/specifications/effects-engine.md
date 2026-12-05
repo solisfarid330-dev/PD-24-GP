@@ -24,12 +24,12 @@ Exact internal hardware algorithms and effect durations are not specified by the
 | 10 | Stutter 3 | Three-part rhythmic retrigger/stutter |
 | 11 | Scratch | Short forward/reverse scrub gesture |
 | 12 | Scratch fast | Faster scrub gesture |
-| 13 | 6/8 quantise | Apply a 6/8 rhythmic step interpretation to the pattern |
+| 13 | 6/8 quantise | Play all 16 pattern steps across a 6/8-length cycle (12 sixteenth-note durations); do not skip or delete steps |
 | 14 | Retrigger pattern | Repeat/retrigger the active pattern according to the effect event |
 | 15 | Reverse | Reverse triggered sample playback |
 | 16 | No effect | Clear the active effect state; in WRITE mode, clear stored effect events for the pattern |
 
-These are functional behavior targets. Exact durations, loop capture lengths, scratch curves, and the timing of 6/8/retrigger-pattern behavior should be tuned through listening tests.
+These are functional behavior targets. Exact durations, loop capture lengths, scratch curves, and retrigger-pattern behavior should be tuned through listening tests. For 6/8 quantise, preserve the complete 16-step pattern and scale each step interval to 0.75 of the normal 4/4 interval, producing a 12-sixteenth-duration cycle.
 
 ## Sequencer event model
 
