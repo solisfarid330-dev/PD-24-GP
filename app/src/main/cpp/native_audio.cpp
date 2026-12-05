@@ -184,7 +184,7 @@ public:
             }
         }
 
-        if (gRestartSequencer.exchange(false)) {
+        if (gRestartSequencer.exchange(false) && gSequencerPlaying.load(std::memory_order_acquire)) {
             currentStep_ = 0;
             gCurrentStep.store(0, std::memory_order_release);
             framesUntilNextStep_ = 0.0;
