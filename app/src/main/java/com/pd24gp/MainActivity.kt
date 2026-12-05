@@ -626,7 +626,8 @@ class MainActivity : Activity() {
 
     private fun captureProjectSnapshot(name: String = currentProjectName): ProjectSnapshot {
         val samples = Array(16) { pad -> nativeGetSample(pad) }
-        val totalFrames = samples.sumOf { it.size.toLong() }
+        val sampleRates = IntArray(16) { pad -> nativeGetSampleRateForPad(pad).coerceAtLeast(8000) }
+        val totalFrames = samples.indices.sumOf { pad -> samples[pad].size.toLong() * SAMPLE_RATE / sampleRates[pad] }
         require(totalFrames <= MAX_PROJECT_SAMPLE_FRAMES.toLong()) {
             "Project samples exceed the 40-second shared memory limit"
         }
@@ -637,7 +638,7 @@ class MainActivity : Activity() {
             getSharedPreferences("pd24_settings", MODE_PRIVATE).getBoolean("retrigger_mode", false),
             padPitchSemitones.clone(), padVolume.clone(), padFilterCutoff.clone(),
             padFilterResonance.clone(), padTrimStart.clone(), padTrimLength.clone(),
-            steps, effects, samples, IntArray(16) { pad -> nativeGetSampleRateForPad(pad) }
+            steps, effects, samples, sampleRates
         )
     }
 
@@ -705,7 +706,7 @@ class MainActivity : Activity() {
         for (pad in 0 until 16) {
             rates[pad] = input.readInt().also { require(it in 8000..192000) }
             val count = input.readInt().also { require(it >= 0 && it <= MAX_PROJECT_SAMPLE_FRAMES) }
-            totalFrames += count
+            totalFrames += count.toLong() * SAMPLE_RATE / rates[pad]
             require(totalFrames <= MAX_PROJECT_SAMPLE_FRAMES.toLong()) { "Project exceeds the 40-second sample limit" }
             samples[pad] = FloatArray(count) {
                 input.readFloat().also { value -> require(value.isFinite() && value in -1.01f..1.01f) }
