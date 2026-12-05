@@ -178,6 +178,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        nativeSetLiveRecording(false, quantizeSteps)
+        nativeSetSwing(swingPercent)
+        nativeSetPatternChain(patternChain)
         window.statusBarColor = Color.rgb(18, 18, 18)
         window.navigationBarColor = Color.rgb(18, 18, 18)
         window.decorView.setBackgroundColor(Color.rgb(18, 18, 18))
@@ -659,6 +662,7 @@ class MainActivity : Activity() {
     }
 
     private fun captureProjectSnapshot(name: String = currentProjectName): ProjectSnapshot {
+        if (sequencerPlaying) currentPattern = nativeGetActivePattern().coerceIn(0, 15)
         val samples = Array(16) { pad -> nativeGetSample(pad) }
         val sampleRates = IntArray(16) { pad -> nativeGetSampleRateForPad(pad).coerceAtLeast(8000) }
         val totalFrames = samples.indices.sumOf { pad -> samples[pad].size.toLong() * SAMPLE_RATE / sampleRates[pad] }
