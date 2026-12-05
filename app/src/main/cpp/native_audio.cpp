@@ -17,6 +17,7 @@ constexpr const char* kTag = "PD24Audio";
 constexpr int kPadCount = 16;
 constexpr int kPatternCount = 16;
 constexpr int kStepCount = 16;
+constexpr int kPatternChainCapacity = 128;
 constexpr int kVoiceCount = 32;
 constexpr uint64_t kRecordCapacityFrames = 48000ULL * 30ULL;
 std::array<float, kRecordCapacityFrames * 2> gRecordRing{};
@@ -43,7 +44,7 @@ std::atomic<int> gPendingEffect{0};
 std::atomic<bool> gLiveRecording{false};
 std::atomic<int> gQuantizeSteps{1};
 std::atomic<int> gSwingPercent{0};
-std::array<std::atomic<int>, kPatternCount> gPatternChain{};
+std::array<std::atomic<int>, kPatternChainCapacity> gPatternChain{};
 std::atomic<int> gPatternChainLength{0};
 std::atomic<int> gPatternChainIndex{0};
 
@@ -736,12 +737,12 @@ Java_com_pd24gp_MainActivity_nativeSetPatternChain(JNIEnv* env, jclass, jintArra
         return;
     }
     const jsize length = env->GetArrayLength(patterns);
-    if (length > kPatternCount) return;
-    std::array<jint, kPatternCount> values{};
+    if (length > kPatternChainCapacity) return;
+    std::array<jint, kPatternChainCapacity> values{};
     if (length > 0) env->GetIntArrayRegion(patterns, 0, length, values.data());
     if (env->ExceptionCheck()) return;
     for (jsize i = 0; i < length; ++i) if (values[static_cast<size_t>(i)] < 0 || values[static_cast<size_t>(i)] >= kPatternCount) return;
-    for (int i = 0; i < kPatternCount; ++i)
+    for (int i = 0; i < kPatternChainCapacity; ++i)
         gPatternChain[static_cast<size_t>(i)].store(i < length ? values[static_cast<size_t>(i)] : 0, std::memory_order_release);
     gPatternChainIndex.store(0, std::memory_order_release);
     gPatternChainLength.store(static_cast<int>(length), std::memory_order_release);
