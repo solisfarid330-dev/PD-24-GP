@@ -892,7 +892,7 @@ class MainActivity : Activity() {
         val preferences = getSharedPreferences("pd24_settings", MODE_PRIVATE)
         val retrigger = preferences.getBoolean("retrigger_mode", false)
         AlertDialog.Builder(this)
-            .setTitle("SAME-PAD PLAYBACK")
+            .setTitle("SETTINGS")
             .setSingleChoiceItems(arrayOf("OVERLAP  •  Stack repeated hits", "RETRIGGER  •  Cut off and restart"), if (retrigger) 1 else 0) { dialog, which ->
                 val enabled = which == 1
                 preferences.edit().putBoolean("retrigger_mode", enabled).apply()
@@ -901,8 +901,82 @@ class MainActivity : Activity() {
                 scheduleProjectAutosave()
                 dialog.dismiss()
             }
+            .setNeutralButton("RESET TO DEFAULTS") { _, _ -> confirmResetToDefaults() }
             .setNegativeButton("CLOSE", null)
             .show()
+    }
+
+    private fun confirmResetToDefaults() {
+        AlertDialog.Builder(this)
+            .setTitle("RESET CURRENT PROJECT?")
+            .setMessage("This restores the original 16 starter samples, default sound settings, 120 BPM, Overlap playback, and an empty sequencer (all patterns and stored effect events cleared). Your named saved projects and exported backups will not be deleted. The current working session will be replaced.")
+            .setNegativeButton("CANCEL", null)
+            .setPositiveButton("RESET") { _, _ -> resetCurrentProjectToDefaults() }
+            .show()
+    }
+
+    private fun resetCurrentProjectToDefaults() {
+        uiHandler.removeCallbacks(projectAutosaveRunnable)
+        nativeStop()
+        tempoBpm = 120
+        selectedPad = 0
+        currentPattern = 0
+        currentProjectName = "Untitled"
+        sequencerPlaying = false
+        sequencerEditMode = false
+        sliceMode = false
+        filterMode = false
+        trimMode = false
+        armedControl = null
+        selectedEffect = 0
+        lastTriggeredSlice = -1
+        tapTimes.clear()
+        tapTempoButton.text = "TAP"
+
+        for (pad in 0 until 16) {
+            padPitchSemitones[pad] = 0f
+            padVolume[pad] = 100
+            padFilterCutoff[pad] = 20000f
+            padFilterResonance[pad] = 0.707f
+            padTrimStart[pad] = 0f
+            padTrimLength[pad] = 1f
+        }
+        for (pattern in 0 until 16) {
+            for (track in 0 until 16) {
+                for (step in 0 until 16) {
+                    patternSteps[pattern][track][step] = false
+                    nativeSetStep(pattern, track, step, false)
+                }
+            }
+            for (step in 0 until 16) nativeSetStoredEffectEvent(pattern, step, 0)
+        }
+
+        preferencesResetToDefaults()
+        loadStarterBank()
+        nativeSetPattern(0)
+        nativeSetTempo(tempoBpm)
+        nativeSetRetriggerMode(false)
+        nativeSetEffect(16)
+        nativeSetSequencerPlaying(false)
+
+        patternReadout.text = "PATTERN 01 / 16"
+        tempoReadout.text = "120 BPM"
+        stepReadout.text = "STEP -- / 16"
+        padStatus.text = "SELECTED PAD: 01"
+        sampleStatus.text = "DEFAULTS RESTORED • STARTER BANK LOADED"
+        refreshToneControls()
+        refreshPadVisuals()
+        refreshControlState()
+        val started = nativeStart()
+        refreshAudioStatus(!started)
+        projectPersistenceReady = true
+        scheduleProjectAutosave(0)
+    }
+
+    private fun preferencesResetToDefaults() {
+        getSharedPreferences("pd24_settings", MODE_PRIVATE).edit()
+            .putBoolean("retrigger_mode", false)
+            .apply()
     }
 
     private val stepIndicatorUpdater = object : Runnable {
