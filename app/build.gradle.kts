@@ -50,4 +50,6 @@ android {
 
 dependencies {
     implementation("com.google.oboe:oboe:1.9.3")
+    // Android LAME wrapper (LGPL-3.0) and native encoder (LGPL-2.1).
+    implementation("com.github.axet:lame:1.0.9")
 }
