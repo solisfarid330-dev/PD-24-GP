@@ -46,6 +46,16 @@ A four-voice shared pool is a provisional hypothesis, not a confirmed hardware s
 - Projects preserve editable state, samples, patterns, tempo, swing, and settings.
 - Projects and rendered performance recordings are separate local assets.
 
+## Local project persistence — first implementation
+
+- Projects are stored in the app's private on-device `filesDir/projects` directory; no backend or account is involved.
+- The versioned `.pd24` binary project format stores all 16 sample buffers and their sample rates, all per-pad Tone/Filter/Trim values, the complete 16 × 16 × 16 note-step matrix, the 16 × 16 effect-event matrix, tempo, selected pad/pattern, and Overlap/Retrigger preference.
+- A rolling `autosave.pd24` recovery file is updated after edits and when the app pauses. Startup restores this working session instead of regenerating the starter bank.
+- Named projects can be saved and loaded from the PROJECTS menu. Loading replaces the current working session; the loaded project is then autosaved as the active session.
+- Project writes use a temporary file and backup/rename replacement so an interrupted write is less likely to destroy the previous saved version.
+- The initial project format enforces the planned approximately 40-second shared sample-memory limit. Project files remain separate from future MP3 performance renders.
+- This is the first persistence milestone. Explicit project export/import to user-selected external storage, project deletion/renaming, and backup/restore UX remain future work.
+
 ## Explicitly deferred
 
 MIDI and external synchronization are out of scope for the initial release and may be revisited later.
