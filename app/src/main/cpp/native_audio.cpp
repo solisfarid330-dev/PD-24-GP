@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <limits>
 #include <android/log.h>
 #include <oboe/Oboe.h>
 
@@ -455,6 +456,25 @@ Java_com_pd24gp_MainActivity_nativeLoadSample(JNIEnv* env, jclass, jint pad, jfl
     return JNI_TRUE;
 }
 
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_pd24gp_MainActivity_nativeGetSample(JNIEnv* env, jclass, jint pad) {
+    if (pad < 0 || pad >= kPadCount) return nullptr;
+    std::lock_guard<std::mutex> lock(gStreamMutex);
+    const auto& data = gSamples[static_cast<size_t>(pad)].data;
+    if (data.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) return nullptr;
+    const jsize length = static_cast<jsize>(data.size());
+    jfloatArray result = env->NewFloatArray(length);
+    if (result && length > 0) env->SetFloatArrayRegion(result, 0, length, data.data());
+    return result;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_pd24gp_MainActivity_nativeGetSampleRateForPad(JNIEnv*, jclass, jint pad) {
+    if (pad < 0 || pad >= kPadCount) return 48000;
+    std::lock_guard<std::mutex> lock(gStreamMutex);
+    return gSamples[static_cast<size_t>(pad)].sampleRate;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_pd24gp_MainActivity_nativeClearSample(JNIEnv*, jclass, jint pad) {
     if (pad < 0 || pad >= kPadCount) return JNI_FALSE;
@@ -561,6 +581,19 @@ Java_com_pd24gp_MainActivity_nativeSetEffectEvent(JNIEnv*, jclass, jint pattern,
     } else {
         gCallback->setEffect(bounded);
     }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_pd24gp_MainActivity_nativeGetStoredEffectEvent(JNIEnv*, jclass, jint pattern, jint step) {
+    if (pattern < 0 || pattern >= kPatternCount || step < 0 || step >= kStepCount) return 0;
+    return gEffectSteps[static_cast<size_t>(pattern)][static_cast<size_t>(step)].load(std::memory_order_acquire);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetStoredEffectEvent(JNIEnv*, jclass, jint pattern, jint step, jint effectId) {
+    if (pattern < 0 || pattern >= kPatternCount || step < 0 || step >= kStepCount) return;
+    if (effectId < 0 || effectId > 15) return;
+    gEffectSteps[static_cast<size_t>(pattern)][static_cast<size_t>(step)].store(effectId, std::memory_order_release);
 }
 
 extern "C" JNIEXPORT void JNICALL
