@@ -16,9 +16,13 @@ An Android sampler inspired by the workflow and creative limitations of the Teen
 
 PD-24 GP is an independent project and is not affiliated with or endorsed by Teenage Engineering.
 
-## Current milestone
+## Current implementation
 
-The initial foundation establishes an Android app, a native Oboe audio stream, a simple 4×4 pad-screen prototype, and a GitHub Actions debug-APK build. The audio callback currently outputs silence; sampler playback is the next implementation stage.
+The app currently includes a 16-pad sampler, microphone sampling, audio-file import, sample slicing and management, per-pad Tone/Filter/Trim controls, 16 effects, a 16-pattern step sequencer, project autosave/import/export, and MP3 performance recording.
+
+The sequencer supports live recording and additive overdubbing, selectable 1/16–1/4 recording quantisation, continuous swing, and ordered pattern chains of up to 128 entries. Sequencer settings are stored in version-2 projects; version-1 projects remain importable.
+
+The next development phase is phone testing and refinement of these integrated features before the remaining visual-identity work.
 
 ## Build
 
