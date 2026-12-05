@@ -204,7 +204,7 @@ public:
         const double framesPerStep = static_cast<double>(outputRate_) * 60.0 /
                 (static_cast<double>(gTempoBpm.load()) * 4.0);
 
-        if (sequencerActive && gLiveRecording.load(std::memory_order_acquire)) {
+        {
             const int pattern = gActivePattern.load(std::memory_order_acquire);
             const int quantize = std::clamp(gQuantizeSteps.load(std::memory_order_relaxed), 1, 4);
             const int effect = gActiveEffect.load(std::memory_order_relaxed);
@@ -721,7 +721,8 @@ Java_com_pd24gp_MainActivity_nativeSetLiveRecording(JNIEnv*, jclass, jboolean en
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeRecordLivePad(JNIEnv*, jclass, jint pad) {
-    if (gCallback && pad >= 0 && pad < kPadCount) gCallback->recordLivePad(pad);
+    if (gLiveRecording.load(std::memory_order_acquire) && gCallback && pad >= 0 && pad < kPadCount)
+        gCallback->recordLivePad(pad);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetSwing(JNIEnv*, jclass, jint percent) {
@@ -744,6 +745,10 @@ Java_com_pd24gp_MainActivity_nativeSetPatternChain(JNIEnv* env, jclass, jintArra
         gPatternChain[static_cast<size_t>(i)].store(i < length ? values[static_cast<size_t>(i)] : 0, std::memory_order_release);
     gPatternChainIndex.store(0, std::memory_order_release);
     gPatternChainLength.store(static_cast<int>(length), std::memory_order_release);
+    if (gSequencerPlaying.load(std::memory_order_acquire) && length > 0) {
+        gActivePattern.store(values[0], std::memory_order_release);
+        gRestartSequencer.store(true, std::memory_order_release);
+    }
 }
 
 
