@@ -216,7 +216,8 @@ public:
                 uint32_t difference = requested - observedRecordTriggers_[static_cast<size_t>(pad)];
                 observedRecordTriggers_[static_cast<size_t>(pad)] = requested;
                 while (difference-- > 0) {
-                    const double currentSwing = (currentStep_ % 2 == 0) ? (1.0 + swing) : (1.0 - swing);
+                    const int previousStep = (currentStep_ + kStepCount - 1) % kStepCount;
+                    const double currentSwing = (previousStep % 2 == 0) ? (1.0 + swing) : (1.0 - swing);
                     const double stepDuration = framesPerStep * rhythmScale * currentSwing;
                     const double elapsed = std::clamp(stepDuration - framesUntilNextStep_, 0.0, stepDuration);
                     int target = currentStep_;
