@@ -46,6 +46,16 @@ A four-voice shared pool is a provisional hypothesis, not a confirmed hardware s
 - Projects preserve editable state, samples, patterns, tempo, swing, and settings.
 - Projects and rendered performance recordings are separate local assets.
 
+## Sample management — first implementation
+
+- The SAMPLES control lists all 16 pads, their melodic/drum role, and each loaded sample's duration.
+- Selecting a pad exposes clear, replace-from-audio, and microphone-resample actions.
+- The instrument status and sample manager show total shared sample memory used out of 40 seconds.
+- The 40-second budget is calculated as duration normalized to 48 kHz-equivalent frames, so samples at different source rates consume memory according to duration rather than raw frame count.
+- Audio import and microphone sampling are rejected before replacing a pad if the resulting project would exceed the shared limit. Existing samples on the target pad are excluded from the capacity calculation because replacement releases that sample.
+- Project import and save validation use the same duration-normalized accounting. Sample changes continue to trigger the existing project autosave.
+- The current implementation stores sample buffers in app memory and the autosaved project file; it does not yet maintain a separate sample-library browser or sample-file cache.
+
 ## Local project persistence — first implementation
 
 - Projects are stored in the app's private on-device `filesDir/projects` directory; no backend or account is involved.
