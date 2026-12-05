@@ -540,11 +540,12 @@ Java_com_pd24gp_MainActivity_nativeFramesPerBurst(JNIEnv*, jclass) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetStep(JNIEnv*, jclass, jint pattern, jint track, jint step, jboolean enabled) {
-    if (gCallback) gCallback->setStep(pattern, track, step, enabled == JNI_TRUE);
+    if (pattern < 0 || pattern >= kPatternCount || track < 0 || track >= kPadCount || step < 0 || step >= kStepCount) return;
+    gSteps[static_cast<size_t>(pattern)][static_cast<size_t>(track)][static_cast<size_t>(step)].store(enabled == JNI_TRUE, std::memory_order_release);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetTempo(JNIEnv*, jclass, jint bpm) {
-    if (gCallback) gCallback->setTempo(bpm);
+    gTempoBpm.store(std::max(40, std::min(240, static_cast<int>(bpm))), std::memory_order_release);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetRetriggerMode(JNIEnv*, jclass, jboolean enabled) {
@@ -553,11 +554,16 @@ Java_com_pd24gp_MainActivity_nativeSetRetriggerMode(JNIEnv*, jclass, jboolean en
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetSequencerPlaying(JNIEnv*, jclass, jboolean playing) {
-    if (gCallback) gCallback->setSequencerPlaying(playing == JNI_TRUE);
+    gRestartSequencer.store(true, std::memory_order_release);
+    gSequencerPlaying.store(playing == JNI_TRUE, std::memory_order_release);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetPattern(JNIEnv*, jclass, jint pattern) {
-    if (gCallback) gCallback->setPattern(pattern);
+    if (pattern < 0 || pattern >= kPatternCount) return;
+    gActivePattern.store(pattern, std::memory_order_release);
+    gActiveEffect.store(16, std::memory_order_release);
+    gCurrentStep.store(0, std::memory_order_release);
+    gRestartSequencer.store(true, std::memory_order_release);
 }
 extern "C" JNIEXPORT jint JNICALL
 Java_com_pd24gp_MainActivity_nativeGetCurrentStep(JNIEnv*, jclass) {
@@ -566,7 +572,7 @@ Java_com_pd24gp_MainActivity_nativeGetCurrentStep(JNIEnv*, jclass) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetEffect(JNIEnv*, jclass, jint effectId) {
-    if (gCallback) gCallback->setEffect(effectId);
+    gPendingEffect.store(std::clamp(static_cast<int>(effectId), 1, 16), std::memory_order_release);
 }
 
 extern "C" JNIEXPORT void JNICALL
