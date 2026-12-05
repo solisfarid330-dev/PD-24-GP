@@ -29,10 +29,15 @@ This document captures the agreed engineering direction. Unverified details rema
 
 ## Sequencer
 
-- Working baseline: 16 patterns, 16 steps per pattern.
-- The same 16 pads are used for performance and step entry.
-- Support live recording/overdubbing, quantization, swing, pattern chaining, and parameter locks as the implementation develops.
-- A sample-frame-based master clock schedules events in the native audio engine.
+- 16 patterns, 16 steps per pattern; the same 16 pads are used for performance and step entry.
+- With playback stopped, WRITE toggles step-entry mode. The selected sound is the track; the numbered pads represent the 16 steps.
+- With playback running, WRITE arms live recording. Pressing a populated sound pad plays it immediately and queues a note into the active pattern. Recording is additive: existing steps are not erased.
+- Live note capture and step scheduling are handled by the native sample-clocked audio callback, not UI timers. The recording quantise setting supports 1/16, 1/8, and 1/4 note grids; default is 1/16.
+- Swing is a continuous 0–45% timing adjustment, default 0%. Alternating step durations are lengthened/shortened in pairs while preserving the pair's average duration.
+- Pattern chaining supports an ordered list of up to 128 pattern entries. Patterns may be repeated in the chain; the chain loops until playback is stopped. An empty chain preserves single-pattern playback.
+- Pattern steps, quantise setting, swing, and chain are saved in the version-2 project format. Version-1 projects remain importable with default sequencer settings.
+- A sample-frame-based master clock schedules notes, effect events, swing, and chain transitions in the native audio engine.
+- Parameter locks are still a separate future sequencer feature.
 
 ## Voice management
 
