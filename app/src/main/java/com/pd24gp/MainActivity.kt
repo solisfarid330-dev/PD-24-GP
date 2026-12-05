@@ -1447,70 +1447,129 @@ class MainActivity : Activity() {
             return
         }
 
+        // Fixed 4x4 grid: all pads are visible at once. Clear/replace/record
+        // remain explicit buttons, not actions hidden behind another menu.
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(8))
+            setPadding(dp(12), dp(6), dp(12), dp(4))
         }
         val memoryLabel = TextView(this).apply {
-            textSize = 13f
+            textSize = 12f
             setTextColor(Color.WHITE)
             typeface = Typeface.MONOSPACE
-            setPadding(0, 0, 0, dp(10))
+            gravity = Gravity.CENTER
         }
-        content.addView(memoryLabel)
+        content.addView(memoryLabel, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(26)
+        ))
         fun refreshMemoryLabel() {
             val seconds = sampleMemoryFrames().toDouble() / SAMPLE_RATE
-            memoryLabel.text = String.format(Locale.US, "%.2f / 40.00 seconds used", seconds)
+            memoryLabel.text = String.format(Locale.US, "MEMORY  %.2f / 40.00 SECONDS", seconds)
         }
         refreshMemoryLabel()
 
-        val dialog = AlertDialog.Builder(this)
+        val selectedLabel = TextView(this).apply {
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            typeface = Typeface.MONOSPACE
+        }
+        content.addView(selectedLabel, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(28)
+        ))
+
+        val grid = GridLayout(this).apply {
+            columnCount = 4
+            rowCount = 4
+            useDefaultMargins = false
+        }
+        val padRows = arrayOfNulls<Button>(16)
+        fun refreshRows() {
+            for (pad in 0 until 16) {
+                val data = nativeGetSample(pad)
+                val duration = if (data.isEmpty()) "EMPTY"
+                    else formatSampleDuration(data.size, nativeGetSampleRateForPad(pad))
+                padRows[pad]?.apply {
+                    text = String.format(Locale.US, "%02d %s\\n%s",
+                        pad + 1, if (pad < 8) "M" else "D", duration)
+                    setBackgroundColor(if (pad == selectedPad) Color.rgb(75, 105, 85) else Color.rgb(48, 48, 48))
+                }
+            }
+            val data = nativeGetSample(selectedPad)
+            val kind = if (selectedPad < 8) "MELODIC" else "DRUM"
+            val duration = if (data.isEmpty()) "EMPTY"
+                else formatSampleDuration(data.size, nativeGetSampleRateForPad(selectedPad))
+            selectedLabel.text = "SELECTED PAD ${selectedPad + 1} • $kind • $duration"
+        }
+        for (pad in 0 until 16) {
+            val row = Button(this).apply {
+                isAllCaps = false
+                textSize = 10f
+                minHeight = 0
+                minimumHeight = 0
+                setPadding(dp(1), dp(1), dp(1), dp(1))
+                setOnClickListener {
+                    selectedPad = pad
+                    refreshRows()
+                    refreshToneControls()
+                    refreshPadVisuals()
+                }
+            }
+            padRows[pad] = row
+            grid.addView(row, GridLayout.LayoutParams().apply {
+                width = 0
+                height = dp(54)
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                rowSpec = GridLayout.spec(GridLayout.UNDEFINED)
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            })
+        }
+        content.addView(grid, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(232)
+        ))
+
+        lateinit var dialog: AlertDialog
+        val clearButton = Button(this).apply {
+            text = "CLEAR SAMPLE"
+            isAllCaps = false
+            textSize = 12f
+            setOnClickListener {
+                if (!loadedPads[selectedPad]) {
+                    Toast.makeText(this@MainActivity, "Selected pad is already empty", Toast.LENGTH_SHORT).show()
+                } else {
+                    dialog.dismiss()
+                    confirmClearSelectedPad()
+                }
+            }
+        }
+        content.addView(clearButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(42)
+        ))
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val replaceButton = Button(this).apply {
+            text = "REPLACE AUDIO"
+            isAllCaps = false
+            textSize = 10f
+            setOnClickListener { dialog.dismiss(); chooseAudioFile() }
+        }
+        val micSampleButton = Button(this).apply {
+            text = "RECORD MIC"
+            isAllCaps = false
+            textSize = 10f
+            setOnClickListener { dialog.dismiss(); beginMicrophoneSampling() }
+        }
+        actionRow.addView(replaceButton, LinearLayout.LayoutParams(0, dp(42), 1f))
+        actionRow.addView(micSampleButton, LinearLayout.LayoutParams(0, dp(42), 1f))
+        content.addView(actionRow)
+        refreshRows()
+
+        dialog = AlertDialog.Builder(this)
             .setTitle("SAMPLE MANAGER")
             .setView(content)
             .setNegativeButton("CLOSE", null)
             .create()
-
-        for (pad in 0 until 16) {
-            val data = nativeGetSample(pad)
-            val kind = if (pad < 8) "MELODIC" else "DRUM"
-            val duration = if (data.isEmpty()) "EMPTY"
-                else formatSampleDuration(data.size, nativeGetSampleRateForPad(pad))
-            val row = Button(this).apply {
-                text = "PAD ${String.format(Locale.US, "%02d", pad + 1)}  •  $kind  •  $duration"
-                isAllCaps = false
-                textSize = 12f
-                gravity = Gravity.CENTER_VERTICAL
-                setOnClickListener {
-                    selectedPad = pad
-                    refreshToneControls()
-                    refreshPadVisuals()
-                    dialog.dismiss()
-                    val currentData = nativeGetSample(pad)
-                    val currentDuration = formatSampleDuration(currentData.size, nativeGetSampleRateForPad(pad))
-                    val actions = if (currentData.isEmpty()) {
-                        arrayOf("IMPORT AUDIO", "RECORD MIC SAMPLE")
-                    } else {
-                        arrayOf("CLEAR SAMPLE", "REPLACE FROM AUDIO", "RECORD MIC SAMPLE")
-                    }
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("PAD ${String.format(Locale.US, "%02d", pad + 1)}")
-                        .setMessage("$kind • $currentDuration")
-                        .setItems(actions) { _, action ->
-                            when (actions[action]) {
-                                "CLEAR SAMPLE" -> confirmClearSelectedPad()
-                                "IMPORT AUDIO", "REPLACE FROM AUDIO" -> chooseAudioFile()
-                                "RECORD MIC SAMPLE" -> beginMicrophoneSampling()
-                            }
-                        }
-                        .setNegativeButton("DONE", null)
-                        .show()
-                    sampleStatus.text = "SELECTED PAD ${pad + 1}"
-                }
-            }
-            content.addView(row, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
-            ).apply { bottomMargin = dp(3) })
-        }
         dialog.show()
     }
 
