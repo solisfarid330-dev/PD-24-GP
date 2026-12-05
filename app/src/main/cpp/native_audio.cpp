@@ -40,6 +40,12 @@ using EffectMatrix = std::array<std::array<std::atomic<int>, kStepCount>, kPatte
 EffectMatrix gEffectSteps{};
 std::atomic<int> gActiveEffect{16};
 std::atomic<int> gPendingEffect{0};
+std::atomic<bool> gLiveRecording{false};
+std::atomic<int> gQuantizeSteps{1};
+std::atomic<int> gSwingPercent{0};
+std::array<std::atomic<int>, kPatternCount> gPatternChain{};
+std::atomic<int> gPatternChainLength{0};
+std::atomic<int> gPatternChainIndex{0};
 
 struct Sample {
     std::vector<float> data;
@@ -83,6 +89,8 @@ public:
         for (auto& voice : voices_) voice = Voice{};
         for (auto& count : pendingTriggers_) count.store(0);
         for (auto& count : observedTriggers_) count = 0;
+        for (auto& count : pendingRecordTriggers_) count.store(0);
+        for (auto& count : observedRecordTriggers_) count = 0;
         for (auto& padCounts : pendingSliceTriggers_) {
             for (auto& count : padCounts) count.store(0);
         }
@@ -106,6 +114,9 @@ public:
             pendingSliceTriggers_[static_cast<size_t>(pad)][static_cast<size_t>(sliceIndex)]
                     .fetch_add(1, std::memory_order_release);
         }
+    }
+    void recordLivePad(int pad) {
+        if (pad >= 0 && pad < kPadCount) pendingRecordTriggers_[static_cast<size_t>(pad)].fetch_add(1, std::memory_order_release);
     }
 
     void setStep(int pattern, int track, int step, bool enabled) {
@@ -190,12 +201,35 @@ public:
             filterCoefficients_[static_cast<size_t>(pad)] = FilterCoefficients{a1, g * a1, g * g * a1};
         }
         const bool sequencerActive = gSequencerPlaying.load();
-        const int activePattern = gActivePattern.load();
         const double framesPerStep = static_cast<double>(outputRate_) * 60.0 /
                 (static_cast<double>(gTempoBpm.load()) * 4.0);
 
+        if (sequencerActive && gLiveRecording.load(std::memory_order_acquire)) {
+            const int pattern = gActivePattern.load(std::memory_order_acquire);
+            const int quantize = std::clamp(gQuantizeSteps.load(std::memory_order_relaxed), 1, 4);
+            const int effect = gActiveEffect.load(std::memory_order_relaxed);
+            const double rhythmScale = effect == 13 ? 0.75 : (effect == 14 ? 0.5 : 1.0);
+            const double swing = static_cast<double>(gSwingPercent.load(std::memory_order_relaxed)) / 100.0;
+            for (int pad = 0; pad < kPadCount; ++pad) {
+                const uint32_t requested = pendingRecordTriggers_[static_cast<size_t>(pad)].load(std::memory_order_acquire);
+                uint32_t difference = requested - observedRecordTriggers_[static_cast<size_t>(pad)];
+                observedRecordTriggers_[static_cast<size_t>(pad)] = requested;
+                while (difference-- > 0) {
+                    const double currentSwing = (currentStep_ % 2 == 0) ? (1.0 + swing) : (1.0 - swing);
+                    const double stepDuration = framesPerStep * rhythmScale * currentSwing;
+                    const double elapsed = std::clamp(stepDuration - framesUntilNextStep_, 0.0, stepDuration);
+                    int target = currentStep_;
+                    if (framesUntilNextStep_ > 0.0 && elapsed < stepDuration * 0.5)
+                        target = (currentStep_ + kStepCount - 1) % kStepCount;
+                    target = ((target + quantize / 2) / quantize * quantize) % kStepCount;
+                    gSteps[static_cast<size_t>(pattern)][static_cast<size_t>(pad)][static_cast<size_t>(target)].store(true, std::memory_order_release);
+                }
+            }
+        }
+
         for (int32_t frame = 0; frame < numFrames; ++frame) {
             if (sequencerActive && framesUntilNextStep_ <= 0.0) {
+                const int activePattern = gActivePattern.load(std::memory_order_acquire);
                 gCurrentStep.store(currentStep_);
                 const int eventEffect = gEffectSteps[static_cast<size_t>(activePattern)][static_cast<size_t>(currentStep_)].load(std::memory_order_acquire);
                 if (eventEffect > 0) {
@@ -215,8 +249,19 @@ public:
                 // (three-quarter-note) cycle. This changes the rhythmic duration,
                 // not the number of steps or the pattern data.
                 currentStep_ = (currentStep_ + 1) % kStepCount;
+                if (currentStep_ == 0) {
+                    const int chainLength = gPatternChainLength.load(std::memory_order_acquire);
+                    if (chainLength > 0) {
+                        const int nextIndex = (gPatternChainIndex.load(std::memory_order_relaxed) + 1) % chainLength;
+                        gPatternChainIndex.store(nextIndex, std::memory_order_release);
+                        gActivePattern.store(gPatternChain[static_cast<size_t>(nextIndex)].load(std::memory_order_acquire), std::memory_order_release);
+                        gActiveEffect.store(16, std::memory_order_release);
+                    }
+                }
                 const double stepScale = rhythmEffect == 13 ? 0.75 : (rhythmEffect == 14 ? 0.5 : 1.0);
-                framesUntilNextStep_ += framesPerStep * stepScale;
+                const double swing = static_cast<double>(gSwingPercent.load(std::memory_order_relaxed)) / 100.0;
+                const double swingScale = ((currentStep_ + kStepCount - 1) % 2 == 0) ? (1.0 + swing) : (1.0 - swing);
+                framesUntilNextStep_ += framesPerStep * stepScale * swingScale;
             }
             if (sequencerActive) framesUntilNextStep_ -= 1.0;
 
@@ -395,6 +440,8 @@ private:
     std::array<Sample, kPadCount> samples_{};
     std::array<std::atomic<uint32_t>, kPadCount> pendingTriggers_{};
     std::array<uint32_t, kPadCount> observedTriggers_{};
+    std::array<std::atomic<uint32_t>, kPadCount> pendingRecordTriggers_{};
+    std::array<uint32_t, kPadCount> observedRecordTriggers_{};
     std::array<std::array<std::atomic<uint32_t>, kStepCount>, kPadCount> pendingSliceTriggers_{};
     std::array<std::array<uint32_t, kStepCount>, kPadCount> observedSliceTriggers_{};
     std::array<Voice, kVoiceCount> voices_{};
@@ -624,6 +671,13 @@ Java_com_pd24gp_MainActivity_nativeSetRetriggerMode(JNIEnv*, jclass, jboolean en
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetSequencerPlaying(JNIEnv*, jclass, jboolean playing) {
+    if (playing == JNI_TRUE) {
+        const int chainLength = gPatternChainLength.load(std::memory_order_acquire);
+        if (chainLength > 0) {
+            gPatternChainIndex.store(0, std::memory_order_release);
+            gActivePattern.store(gPatternChain[0].load(std::memory_order_acquire), std::memory_order_release);
+        }
+    }
     gRestartSequencer.store(true, std::memory_order_release);
     gSequencerPlaying.store(playing == JNI_TRUE, std::memory_order_release);
 }
@@ -639,6 +693,43 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_pd24gp_MainActivity_nativeGetCurrentStep(JNIEnv*, jclass) {
     return gCurrentStep.load();
 }
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_pd24gp_MainActivity_nativeGetActivePattern(JNIEnv*, jclass) {
+    return gActivePattern.load(std::memory_order_acquire);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetLiveRecording(JNIEnv*, jclass, jboolean enabled, jint quantizeSteps) {
+    gQuantizeSteps.store(std::clamp(static_cast<int>(quantizeSteps), 1, 4), std::memory_order_release);
+    gLiveRecording.store(enabled == JNI_TRUE, std::memory_order_release);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeRecordLivePad(JNIEnv*, jclass, jint pad) {
+    if (gCallback && pad >= 0 && pad < kPadCount) gCallback->recordLivePad(pad);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetSwing(JNIEnv*, jclass, jint percent) {
+    gSwingPercent.store(std::clamp(static_cast<int>(percent), 0, 45), std::memory_order_release);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetPatternChain(JNIEnv* env, jclass, jintArray patterns) {
+    if (patterns == nullptr) {
+        gPatternChainLength.store(0, std::memory_order_release);
+        gPatternChainIndex.store(0, std::memory_order_release);
+        return;
+    }
+    const jsize length = env->GetArrayLength(patterns);
+    if (length > kPatternCount) return;
+    std::array<jint, kPatternCount> values{};
+    if (length > 0) env->GetIntArrayRegion(patterns, 0, length, values.data());
+    if (env->ExceptionCheck()) return;
+    for (jsize i = 0; i < length; ++i) if (values[static_cast<size_t>(i)] < 0 || values[static_cast<size_t>(i)] >= kPatternCount) return;
+    for (int i = 0; i < kPatternCount; ++i)
+        gPatternChain[static_cast<size_t>(i)].store(i < length ? values[static_cast<size_t>(i)] : 0, std::memory_order_release);
+    gPatternChainIndex.store(0, std::memory_order_release);
+    gPatternChainLength.store(static_cast<int>(length), std::memory_order_release);
+}
+
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetEffect(JNIEnv*, jclass, jint effectId) {
