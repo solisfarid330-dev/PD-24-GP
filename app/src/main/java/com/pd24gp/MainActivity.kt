@@ -1172,6 +1172,13 @@ class MainActivity : Activity() {
                 val decoded = decodeAudio(uri)
                 runOnUiThread {
                     try {
+                        val capacityError = sampleCapacityError(selectedPad, decoded.samples.size, decoded.sampleRate)
+                        if (capacityError != null) {
+                            sampleStatus.text = capacityError
+                            Toast.makeText(this, capacityError, Toast.LENGTH_LONG).show()
+                            importButton.isEnabled = true
+                            return@runOnUiThread
+                        }
                         nativeStop()
                         val loaded = nativeLoadSample(selectedPad, decoded.samples, decoded.sampleRate)
                         val restarted = nativeStart()
@@ -1597,7 +1604,13 @@ class MainActivity : Activity() {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val saveSample = {
+                val saveSample: () -> Unit = save@{
+                    val capacityError = sampleCapacityError(selectedPad, samples.size, SAMPLE_RATE)
+                    if (capacityError != null) {
+                        sampleStatus.text = capacityError
+                        Toast.makeText(this, capacityError, Toast.LENGTH_LONG).show()
+                        return@save
+                    }
                     nativeStop()
                     val loaded = nativeLoadSample(selectedPad, samples, SAMPLE_RATE)
                     val restarted = nativeStart()
