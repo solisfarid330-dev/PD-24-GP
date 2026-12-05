@@ -1098,9 +1098,38 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) {
             if (requestCode == REQUEST_EXPORT_PROJECT) pendingExportSnapshot = null
+            if (requestCode == REQUEST_EXPORT_PERFORMANCE) {
+                performanceTempFile?.delete()
+                performanceTempFile = null
+                performanceRecordButton.text = "PERF REC"
+                sampleStatus.text = "PERFORMANCE EXPORT CANCELLED"
+            }
             return
         }
         val uri = data?.data ?: return
+        if (requestCode == REQUEST_EXPORT_PERFORMANCE) {
+            val source = performanceTempFile ?: return
+            performanceRecordButton.isEnabled = false
+            recordingExecutor.execute {
+                try {
+                    val destination = contentResolver.openOutputStream(uri) ?: throw IllegalStateException("Could not open destination")
+                    destination.use { output -> FileInputStream(source).use { input -> input.copyTo(output) } }
+                    source.delete()
+                    performanceTempFile = null
+                    runOnUiThread {
+                        performanceRecordButton.text = "PERF REC"
+                        performanceRecordButton.isEnabled = true
+                        sampleStatus.text = "MP3 EXPORTED • 192 KBPS STEREO"
+                    }
+                } catch (error: Exception) {
+                    runOnUiThread {
+                        performanceRecordButton.isEnabled = true
+                        sampleStatus.text = "MP3 EXPORT FAILED • " + (error.message ?: "STORAGE ERROR")
+                    }
+                }
+            }
+            return
+        }
         if (requestCode == REQUEST_EXPORT_PROJECT) {
             val snapshot = pendingExportSnapshot
             pendingExportSnapshot = null
@@ -1580,6 +1609,104 @@ class MainActivity : Activity() {
         else if (requestCode == REQUEST_MIC_PERMISSION) Toast.makeText(this, "Microphone permission is needed to sample audio", Toast.LENGTH_LONG).show()
     }
 
+    private fun togglePerformanceRecording() {
+        if (recordingActive) {
+            recordingStopRequested = true
+            nativeStopRecording()
+            performanceRecordButton.isEnabled = false
+            performanceRecordButton.text = "FINALIZING…"
+            sampleStatus.text = "FINALIZING PERFORMANCE MP3…"
+            return
+        }
+        if (recordingPreparing || recordingActive) return
+        recordingPreparing = true
+        performanceRecordButton.isEnabled = false
+        performanceRecordButton.text = "PREPARING…"
+        sampleStatus.text = "PREPARING 192 KBPS MP3…"
+        val temp = File(cacheDir, "pd24-performance-" + System.currentTimeMillis() + ".mp3")
+        performanceTempFile = temp
+        recordingStopRequested = false
+        recordingExecutor.execute {
+            var lame: Lame? = null
+            var output: BufferedOutputStream? = null
+            var failure: String? = null
+            try {
+                val rate = nativeSampleRate().takeIf { it > 0 } ?: throw IllegalStateException("Audio stream is not running")
+                lame = Lame().also { it.open(2, rate, 192, 4) }
+                output = BufferedOutputStream(FileOutputStream(temp))
+                if (!nativeBeginRecording()) throw IllegalStateException("Could not start internal audio capture")
+                recordingPreparing = false
+                recordingActive = true
+                runOnUiThread {
+                    if (!activityDestroyed) {
+                        performanceRecordButton.isEnabled = true
+                        performanceRecordButton.text = "STOP & SAVE"
+                        sampleStatus.text = "RECORDING PERFORMANCE • 192 KBPS STEREO"
+                    }
+                }
+                val floats = FloatArray(8192)
+                val pcm = ShortArray(8192)
+                while (true) {
+                    val frames = nativeReadRecordedFrames(floats)
+                    if (frames > 0) {
+                        val count = frames * 2
+                        for (i in 0 until count) pcm[i] = (floats[i] * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                        val encoded = lame.encode(pcm, 0, count)
+                        if (encoded.isNotEmpty()) output.write(encoded)
+                    } else if (recordingStopRequested) {
+                        break
+                    } else {
+                        if (nativeRecordingOverflow()) throw IllegalStateException("Recording buffer overflowed; try a shorter take")
+                        Thread.sleep(8)
+                    }
+                }
+                nativeStopRecording()
+                while (true) {
+                    val frames = nativeReadRecordedFrames(floats)
+                    if (frames <= 0) break
+                    val count = frames * 2
+                    for (i in 0 until count) pcm[i] = (floats[i] * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                    val encoded = lame.encode(pcm, 0, count)
+                    if (encoded.isNotEmpty()) output.write(encoded)
+                }
+                val tail = lame.close()
+                lame = null
+                if (tail.isNotEmpty()) output.write(tail)
+                output.flush()
+                if (temp.length() <= 0L) throw IllegalStateException("No audio was captured")
+            } catch (error: Exception) {
+                failure = error.message ?: "Recording failed"
+                nativeStopRecording()
+            } finally {
+                try { lame?.close() } catch (_: Exception) {}
+                try { output?.close() } catch (_: Exception) {}
+                recordingActive = false
+                recordingPreparing = false
+            }
+            runOnUiThread {
+                if (!activityDestroyed) {
+                    performanceRecordButton.isEnabled = true
+                    if (failure == null && temp.exists() && temp.length() > 0L) {
+                        performanceRecordButton.text = "CHOOSE MP3 LOCATION"
+                        sampleStatus.text = "RECORDING READY • " + (temp.length() / 1024) + " KB"
+                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "audio/mpeg"
+                            putExtra(Intent.EXTRA_TITLE, "PD-24_GP_Performance.mp3")
+                        }
+                        startActivityForResult(intent, REQUEST_EXPORT_PERFORMANCE)
+                    } else {
+                        temp.delete()
+                        performanceTempFile = null
+                        performanceRecordButton.text = "PERF REC"
+                        sampleStatus.text = "RECORDING FAILED • " + (failure ?: "NO AUDIO")
+                    }
+                } else {
+                    temp.delete()
+                }
+            }
+        }
+    }
     private fun refreshAudioStatus(startFailed: Boolean = false) {
         val running = nativeIsRunning()
         audioStatus.text = when {
