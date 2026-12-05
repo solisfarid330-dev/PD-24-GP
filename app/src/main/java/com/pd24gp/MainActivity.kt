@@ -61,6 +61,8 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeSetTempo(bpm: Int)
         @JvmStatic external fun nativeSetRetriggerMode(enabled: Boolean)
         @JvmStatic external fun nativeSetEffect(effectId: Int)
+        @JvmStatic external fun nativeSetEffectEvent(pattern: Int, effectId: Int, writeEnabled: Boolean)
+        @JvmStatic external fun nativeCopyEffectEvents(source: Int, destination: Int)
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
         @JvmStatic external fun nativeGetCurrentStep(): Int
     }
@@ -295,13 +297,20 @@ class MainActivity : Activity() {
                         "FX" -> {
                             selectedEffect = index + 1
                             // UI key 16 is the explicit dry/no-effect command (native ID 0).
-                            nativeSetEffect(if (selectedEffect == 16) 0 else selectedEffect)
+                            nativeSetEffectEvent(currentPattern, selectedEffect, sequencerEditMode)
                             armedControl = null
                             padStatus.text = "FX SELECTED: " + selectedEffect.toString().padStart(2, '0')
                             sampleStatus.text = when (selectedEffect) {
-                                16 -> "NO EFFECT • DRY SIGNAL"
-                                15 -> "REVERSE • APPLIES TO THE NEXT PAD HIT"
-                                else -> "EFFECT " + selectedEffect.toString().padStart(2, '0') + " • NOT IMPLEMENTED YET"
+                                16 -> if (sequencerEditMode) "NO EFFECT • PATTERN FX CLEARED" else "NO EFFECT • DRY SIGNAL"
+                                13 -> "6/8 QUANTISE • SEQUENCER RHYTHM"
+                                14 -> "RETRIGGER PATTERN • DOUBLE PULSE"
+                                15 -> "REVERSE • NEXT PAD HITS"
+                                1, 2, 3, 4 -> "LOOP EFFECT • NEXT PAD HITS"
+                                5, 6 -> "UNISON • NEXT PAD HITS"
+                                7, 8 -> "OCTAVE SHIFT • NEXT PAD HITS"
+                                9, 10 -> "STUTTER • NEXT PAD HITS"
+                                11, 12 -> "SCRATCH • NEXT PAD HITS"
+                                else -> "EFFECT SELECTED"
                             }
                         }
                         "PATTERN" -> {
@@ -619,6 +628,7 @@ class MainActivity : Activity() {
                     nativeSetStep(destination, track, step, enabled)
                 }
             }
+            nativeCopyEffectEvents(currentPattern, destination)
             sampleStatus.text = "PATTERN ${currentPattern + 1} COPIED TO ${destination + 1}"
             refreshPadVisuals()
         }
