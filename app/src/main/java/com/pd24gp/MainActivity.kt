@@ -54,7 +54,7 @@ class MainActivity : Activity() {
         private const val SAMPLE_RATE = 48000
         private const val MIC_CAPTURE_SECONDS = 2
         private const val PROJECT_MAGIC = 0x50443234
-        private const val PROJECT_VERSION = 1
+        private const val PROJECT_VERSION = 2
         private const val MAX_PROJECT_SAMPLE_FRAMES = SAMPLE_RATE * 40
         init { System.loadLibrary("pd24_audio") }
 
@@ -84,6 +84,12 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativePatternHasEffectEvents(pattern: Int): Boolean
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
         @JvmStatic external fun nativeGetCurrentStep(): Int
+        @JvmStatic external fun nativeGetActivePattern(): Int
+        @JvmStatic external fun nativeGetPatternSteps(pattern: Int): BooleanArray
+        @JvmStatic external fun nativeSetLiveRecording(enabled: Boolean, quantizeSteps: Int)
+        @JvmStatic external fun nativeRecordLivePad(pad: Int)
+        @JvmStatic external fun nativeSetSwing(percent: Int)
+        @JvmStatic external fun nativeSetPatternChain(patterns: IntArray)
         @JvmStatic external fun nativeBeginRecording(): Boolean
         @JvmStatic external fun nativeStopRecording()
         @JvmStatic external fun nativeReadRecordedFrames(output: FloatArray): Int
@@ -138,6 +144,9 @@ class MainActivity : Activity() {
     private var currentPattern = 0
     private var sequencerEditMode = false
     private var sequencerPlaying = false
+    private var quantizeSteps = 1
+    private var swingPercent = 0
+    private var patternChain = IntArray(0)
     private val patternSteps = Array(16) { Array(16) { BooleanArray(16) } }
     private val decoderExecutor = Executors.newSingleThreadExecutor()
     private val projectExecutor = Executors.newSingleThreadExecutor()
@@ -158,7 +167,8 @@ class MainActivity : Activity() {
 
     private data class ProjectSnapshot(
         val name: String, val tempo: Int, val selectedPad: Int, val currentPattern: Int,
-        val retrigger: Boolean, val pitch: FloatArray, val volume: IntArray,
+        val retrigger: Boolean, val quantizeSteps: Int, val swingPercent: Int, val patternChain: IntArray,
+        val pitch: FloatArray, val volume: IntArray,
         val cutoff: FloatArray, val resonance: FloatArray, val trimStart: FloatArray,
         val trimLength: FloatArray, val steps: Array<Array<BooleanArray>>,
         val effects: Array<IntArray>, val samples: Array<FloatArray>, val sampleRates: IntArray
@@ -289,8 +299,13 @@ class MainActivity : Activity() {
         }
         writeControlButton = sequencerButton("WRITE") {
             sequencerEditMode = !sequencerEditMode; armedControl = null; sliceMode = false
+            nativeSetLiveRecording(sequencerEditMode && sequencerPlaying, quantizeSteps)
             refreshControlState(); refreshPadVisuals()
-            padStatus.text = if (sequencerEditMode) "EDIT PATTERN ${currentPattern + 1} • SOUND ${selectedPad + 1}" else "SELECTED SOUND: PAD ${selectedPad + 1}"
+            padStatus.text = when {
+                sequencerEditMode && sequencerPlaying -> "LIVE RECORD • PATTERN ${currentPattern + 1}"
+                sequencerEditMode -> "EDIT PATTERN ${currentPattern + 1} • SOUND ${selectedPad + 1}"
+                else -> "SELECTED SOUND: PAD ${selectedPad + 1}"
+            }
         }
         copyControlButton = sequencerButton("COPY") {
             sliceMode = false
@@ -300,6 +315,11 @@ class MainActivity : Activity() {
         playControlButton = sequencerButton("PLAY") {
             sequencerPlaying = !sequencerPlaying
             nativeSetTempo(tempoBpm); nativeSetSequencerPlaying(sequencerPlaying)
+            nativeSetLiveRecording(sequencerEditMode && sequencerPlaying, quantizeSteps)
+            if (sequencerPlaying && patternChain.isNotEmpty()) {
+                currentPattern = patternChain[0]
+                patternReadout.text = "PATTERN ${String.format("%02d", currentPattern + 1)} / 16"
+            }
             refreshControlState()
             sampleStatus.text = if (sequencerPlaying) "PATTERN ${currentPattern + 1} PLAYING • ${tempoBpm} BPM" else "SEQUENCER STOPPED"
         }
@@ -327,7 +347,8 @@ class MainActivity : Activity() {
         sequencerInfo.addView(patternReadout, LinearLayout.LayoutParams(0, dp(32), 1.15f))
         sequencerInfo.addView(stepReadout, LinearLayout.LayoutParams(0, dp(32), 1f))
         sequencerInfo.addView(tempoReadout, LinearLayout.LayoutParams(0, dp(32), 1f))
-        sequencerInfo.addView(tapTempoButton, LinearLayout.LayoutParams(dp(54), dp(30)))
+        sequencerInfo.addView(tapTempoButton, LinearLayout.LayoutParams(dp(42), dp(30)))
+        sequencerInfo.addView(sequencerButton("SEQ") { showSequencerSetup() }, LinearLayout.LayoutParams(dp(48), dp(30)))
         root.addView(sequencerInfo)
 
         val padGrid = GridLayout(this).apply { columnCount = 4; rowCount = 4; useDefaultMargins = false }
@@ -411,6 +432,12 @@ class MainActivity : Activity() {
                                     sliceMode = false
                                     sampleStatus.text = "DRUM SAMPLE IS EMPTY"
                                 }
+                            } else if (sequencerEditMode && sequencerPlaying) {
+                                selectedPad = index
+                                nativeTriggerPad(index)
+                                nativeRecordLivePad(index)
+                                padStatus.text = "LIVE REC • PAD ${index + 1} • PATTERN ${currentPattern + 1}"
+                                sampleStatus.text = "OVERDUB • NOTE ADDED AT ${if (quantizeSteps == 1) "1/16" else if (quantizeSteps == 2) "1/8" else "1/4"} GRID"
                             } else if (sequencerEditMode) {
                                 val enabled = !patternSteps[currentPattern][selectedPad][index]
                                 patternSteps[currentPattern][selectedPad][index] = enabled
@@ -633,10 +660,12 @@ class MainActivity : Activity() {
             "Project samples exceed the 40-second shared memory limit"
         }
         val effects = Array(16) { pattern -> IntArray(16) { step -> nativeGetStoredEffectEvent(pattern, step) } }
+        for (pattern in 0 until 16) syncPatternStepsFromNative(pattern)
         val steps = Array(16) { pattern -> Array(16) { track -> patternSteps[pattern][track].clone() } }
         return ProjectSnapshot(
             name, tempoBpm, selectedPad, currentPattern,
             getSharedPreferences("pd24_settings", MODE_PRIVATE).getBoolean("retrigger_mode", false),
+            quantizeSteps, swingPercent, patternChain.clone(),
             padPitchSemitones.clone(), padVolume.clone(), padFilterCutoff.clone(),
             padFilterResonance.clone(), padTrimStart.clone(), padTrimLength.clone(),
             steps, effects, samples, sampleRates
@@ -647,6 +676,9 @@ class MainActivity : Activity() {
         out.writeInt(PROJECT_MAGIC); out.writeInt(PROJECT_VERSION); out.writeUTF(snapshot.name)
         out.writeInt(snapshot.tempo); out.writeInt(snapshot.selectedPad); out.writeInt(snapshot.currentPattern)
         out.writeBoolean(snapshot.retrigger)
+        out.writeInt(snapshot.quantizeSteps); out.writeInt(snapshot.swingPercent)
+        out.writeInt(snapshot.patternChain.size)
+        snapshot.patternChain.forEach { out.writeInt(it) }
         for (pad in 0 until 16) {
             out.writeFloat(snapshot.pitch[pad]); out.writeInt(snapshot.volume[pad])
             out.writeFloat(snapshot.cutoff[pad]); out.writeFloat(snapshot.resonance[pad])
@@ -681,12 +713,17 @@ class MainActivity : Activity() {
 
     private fun readProjectData(input: DataInputStream): ProjectSnapshot {
         require(input.readInt() == PROJECT_MAGIC) { "Not a PD-24 GP project" }
-        require(input.readInt() == PROJECT_VERSION) { "Unsupported project version" }
+        val version = input.readInt()
+        require(version in 1..PROJECT_VERSION) { "Unsupported project version" }
         val name = input.readUTF()
         val tempo = input.readInt().also { require(it in 40..240) }
         val selected = input.readInt().also { require(it in 0..15) }
         val pattern = input.readInt().also { require(it in 0..15) }
         val retrigger = input.readBoolean()
+        val quantize = if (version >= 2) input.readInt().also { require(it == 1 || it == 2 || it == 4) } else 1
+        val swing = if (version >= 2) input.readInt().also { require(it in 0..45) } else 0
+        val chainLength = if (version >= 2) input.readInt().also { require(it in 0..16) } else 0
+        val chain = IntArray(chainLength) { input.readInt().also { value -> require(value in 0..15) } }
         val pitch = FloatArray(16); val volume = IntArray(16); val cutoff = FloatArray(16)
         val resonance = FloatArray(16); val trimStart = FloatArray(16); val trimLength = FloatArray(16)
         for (pad in 0 until 16) {
@@ -713,7 +750,7 @@ class MainActivity : Activity() {
                 input.readFloat().also { value -> require(value.isFinite() && value in -1.01f..1.01f) }
             }
         }
-        return ProjectSnapshot(name, tempo, selected, pattern, retrigger, pitch, volume, cutoff,
+        return ProjectSnapshot(name, tempo, selected, pattern, retrigger, quantize, swing, chain, pitch, volume, cutoff,
             resonance, trimStart, trimLength, steps, effects, samples, rates)
     }
 
@@ -735,6 +772,9 @@ class MainActivity : Activity() {
         nativeStop()
         tempoBpm = snapshot.tempo; selectedPad = snapshot.selectedPad; currentPattern = snapshot.currentPattern
         currentProjectName = snapshot.name; sequencerPlaying = false; sequencerEditMode = false; armedControl = null
+        quantizeSteps = snapshot.quantizeSteps; swingPercent = snapshot.swingPercent
+        patternChain = snapshot.patternChain.clone()
+        nativeSetSwing(swingPercent); nativeSetPatternChain(patternChain); nativeSetLiveRecording(false, quantizeSteps)
         for (pad in 0 until 16) {
             padPitchSemitones[pad] = snapshot.pitch[pad]; padVolume[pad] = snapshot.volume[pad]
             padFilterCutoff[pad] = snapshot.cutoff[pad]; padFilterResonance[pad] = snapshot.resonance[pad]
@@ -752,6 +792,7 @@ class MainActivity : Activity() {
         }
         for (p in 0 until 16) for (step in 0 until 16) nativeSetStoredEffectEvent(p, step, snapshot.effects[p][step])
         nativeSetPattern(currentPattern); nativeSetTempo(tempoBpm); nativeSetSequencerPlaying(false)
+        nativeSetSwing(swingPercent); nativeSetPatternChain(patternChain)
         nativeSetRetriggerMode(snapshot.retrigger)
         getSharedPreferences("pd24_settings", MODE_PRIVATE).edit().putBoolean("retrigger_mode", snapshot.retrigger).apply()
         patternReadout.text = "PATTERN ${String.format("%02d", currentPattern + 1)} / 16"
@@ -971,6 +1012,12 @@ class MainActivity : Activity() {
             nativeSetPadFilter(pad, 20000f, 0.707f)
             nativeSetPadTrim(pad, 0f, 1f)
         }
+        quantizeSteps = 1
+        swingPercent = 0
+        patternChain = IntArray(0)
+        nativeSetLiveRecording(false, quantizeSteps)
+        nativeSetSwing(swingPercent)
+        nativeSetPatternChain(patternChain)
         for (pattern in 0 until 16) {
             for (track in 0 until 16) {
                 for (step in 0 until 16) {
@@ -985,6 +1032,8 @@ class MainActivity : Activity() {
         loadStarterBank()
         nativeSetPattern(0)
         nativeSetTempo(tempoBpm)
+        nativeSetSwing(swingPercent)
+        nativeSetPatternChain(patternChain)
         nativeSetRetriggerMode(false)
         nativeSetEffect(16)
         nativeSetSequencerPlaying(false)
@@ -1012,6 +1061,12 @@ class MainActivity : Activity() {
     private val stepIndicatorUpdater = object : Runnable {
         override fun run() {
             if (sequencerPlaying) {
+                val activePattern = nativeGetActivePattern().coerceIn(0, 15)
+                if (activePattern != currentPattern) {
+                    currentPattern = activePattern
+                    patternReadout.text = "PATTERN ${String.format("%02d", currentPattern + 1)} / 16"
+                }
+                if (sequencerEditMode) syncPatternStepsFromNative(currentPattern)
                 val step = nativeGetCurrentStep()
                 stepReadout.text = "STEP ${String.format("%02d", step + 1)} / 16"
                 refreshPadVisuals()
@@ -1020,6 +1075,72 @@ class MainActivity : Activity() {
             }
             uiHandler.postDelayed(this, 50)
         }
+    }
+
+    private fun syncPatternStepsFromNative(pattern: Int) {
+        if (pattern !in 0..15) return
+        val values = nativeGetPatternSteps(pattern)
+        if (values.size != 256) return
+        for (track in 0 until 16) for (step in 0 until 16)
+            patternSteps[pattern][track][step] = values[track * 16 + step]
+    }
+
+    private fun showSequencerSetup() {
+        AlertDialog.Builder(this).setTitle("SEQUENCER SETUP")
+            .setItems(arrayOf("PATTERN CHAIN…", "RECORD QUANTISE…", "SWING…")) { _, choice ->
+                when (choice) { 0 -> editPatternChain(); 1 -> chooseRecordQuantise(); 2 -> chooseSwing() }
+            }.setNegativeButton("CLOSE", null).show()
+    }
+
+    private fun editPatternChain() {
+        val field = EditText(this).apply {
+            hint = "Example: 1, 2, 3, 2"
+            setText(patternChain.joinToString(", ") { (it + 1).toString() })
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+        AlertDialog.Builder(this).setTitle("PATTERN CHAIN")
+            .setMessage("Enter patterns in playback order (1–16), separated by commas. Leave empty to disable chaining. The chain repeats until STOP.")
+            .setView(field).setNegativeButton("CANCEL", null)
+            .setPositiveButton("APPLY") { _, _ ->
+                val raw = field.text.toString().trim()
+                val tokens = if (raw.isBlank()) emptyList() else raw.split(Regex("[,\\s]+"))
+                val values = tokens.mapNotNull { it.toIntOrNull() }
+                if (raw.isNotBlank() && (values.isEmpty() || values.size > 16 || values.size != tokens.size || values.any { it !in 1..16 })) {
+                    Toast.makeText(this, "Use 1–16 pattern numbers, up to 16 entries", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                patternChain = values.map { it - 1 }.toIntArray()
+                nativeSetPatternChain(patternChain)
+                sampleStatus.text = if (patternChain.isEmpty()) "PATTERN CHAIN DISABLED" else "CHAIN: ${values.joinToString(" → ")}"
+                scheduleProjectAutosave()
+            }.show()
+    }
+
+    private fun chooseRecordQuantise() {
+        val options = arrayOf("1/16 NOTE  •  Every step", "1/8 NOTE  •  Every 2 steps", "1/4 NOTE  •  Every 4 steps")
+        val selected = when (quantizeSteps) { 2 -> 1; 4 -> 2; else -> 0 }
+        AlertDialog.Builder(this).setTitle("RECORD QUANTISE")
+            .setSingleChoiceItems(options, selected) { dialog, which ->
+                quantizeSteps = intArrayOf(1, 2, 4)[which]
+                nativeSetLiveRecording(sequencerEditMode && sequencerPlaying, quantizeSteps)
+                sampleStatus.text = "RECORD QUANTISE • ${options[which].substringBefore("  •")}"
+                scheduleProjectAutosave()
+                dialog.dismiss()
+            }.setNegativeButton("CLOSE", null).show()
+    }
+
+    private fun chooseSwing() {
+        val options = arrayOf("0%  •  Straight", "10%", "20%", "30%", "40%", "45%")
+        val values = intArrayOf(0, 10, 20, 30, 40, 45)
+        val selected = values.indexOf(swingPercent).coerceAtLeast(0)
+        AlertDialog.Builder(this).setTitle("SWING")
+            .setSingleChoiceItems(options, selected) { dialog, which ->
+                swingPercent = values[which]
+                nativeSetSwing(swingPercent)
+                sampleStatus.text = "SWING • ${swingPercent}%"
+                scheduleProjectAutosave()
+                dialog.dismiss()
+            }.setNegativeButton("CLOSE", null).show()
     }
 
     private fun showTempoEntry() {
@@ -1068,6 +1189,8 @@ class MainActivity : Activity() {
     }
 
     private fun copyPatternTo(destination: Int) {
+        syncPatternStepsFromNative(currentPattern)
+        syncPatternStepsFromNative(destination)
         if (destination == currentPattern) {
             sampleStatus.text = "ALREADY ON PATTERN ${destination + 1}"
             return
@@ -1326,7 +1449,7 @@ class MainActivity : Activity() {
                 if (sliceMode) {
                     text = "SL " + (index + 1).toString().padStart(2, '0')
                     setBackgroundColor(if (index == lastTriggeredSlice) Color.rgb(105, 125, 140) else Color.rgb(48, 48, 48))
-                } else if (sequencerEditMode) {
+                } else if (sequencerEditMode && !sequencerPlaying) {
                     text = (index + 1).toString().padStart(2, '0')
                     val isActiveStep = patternSteps[currentPattern][selectedPad][index]
                     val isPlayhead = sequencerPlaying && nativeGetCurrentStep() == index
@@ -1410,6 +1533,7 @@ class MainActivity : Activity() {
         if (armedControl == "RECORD") sampleStatus.text = "RECORD: TAP A PAD TO SAMPLE"
         if (armedControl == "PATTERN") sampleStatus.text = "PATTERN SELECT: TAP A PAD (01–16)"
         if (armedControl == "COPY_PATTERN") sampleStatus.text = "COPY PATTERN ${currentPattern + 1}: TAP DESTINATION PAD"
+        if (sequencerEditMode && sequencerPlaying) sampleStatus.text = "LIVE RECORD ARMED • OVERDUB • ${if (quantizeSteps == 1) "1/16" else if (quantizeSteps == 2) "1/8" else "1/4"}"
         if (sliceMode) sampleStatus.text = "SLICE MODE • SOUND ${selectedPad + 1} • 16 SLICES"
     }
 
