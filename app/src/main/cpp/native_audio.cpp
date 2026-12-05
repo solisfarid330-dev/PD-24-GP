@@ -660,6 +660,22 @@ Java_com_pd24gp_MainActivity_nativeSetStep(JNIEnv*, jclass, jint pattern, jint t
     if (pattern < 0 || pattern >= kPatternCount || track < 0 || track >= kPadCount || step < 0 || step >= kStepCount) return;
     gSteps[static_cast<size_t>(pattern)][static_cast<size_t>(track)][static_cast<size_t>(step)].store(enabled == JNI_TRUE, std::memory_order_release);
 }
+extern "C" JNIEXPORT jbooleanArray JNICALL
+Java_com_pd24gp_MainActivity_nativeGetPatternSteps(JNIEnv* env, jclass, jint pattern) {
+    if (pattern < 0 || pattern >= kPatternCount) return nullptr;
+    jboolean values[kPadCount * kStepCount]{};
+    for (int track = 0; track < kPadCount; ++track) {
+        for (int step = 0; step < kStepCount; ++step) {
+            values[track * kStepCount + step] =
+                    gSteps[static_cast<size_t>(pattern)][static_cast<size_t>(track)][static_cast<size_t>(step)].load(std::memory_order_acquire)
+                    ? JNI_TRUE : JNI_FALSE;
+        }
+    }
+    jbooleanArray result = env->NewBooleanArray(kPadCount * kStepCount);
+    if (result != nullptr) env->SetBooleanArrayRegion(result, 0, kPadCount * kStepCount, values);
+    return result;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetTempo(JNIEnv*, jclass, jint bpm) {
     gTempoBpm.store(std::max(40, std::min(240, static_cast<int>(bpm))), std::memory_order_release);
