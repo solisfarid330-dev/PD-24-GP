@@ -728,7 +728,7 @@ class MainActivity : Activity() {
         val retrigger = input.readBoolean()
         val quantize = if (version >= 2) input.readInt().also { require(it == 1 || it == 2 || it == 4) } else 1
         val swing = if (version >= 2) input.readInt().also { require(it in 0..45) } else 0
-        val chainLength = if (version >= 2) input.readInt().also { require(it in 0..16) } else 0
+        val chainLength = if (version >= 2) input.readInt().also { require(it in 0..128) } else 0
         val chain = IntArray(chainLength) { input.readInt().also { value -> require(value in 0..15) } }
         val pitch = FloatArray(16); val volume = IntArray(16); val cutoff = FloatArray(16)
         val resonance = FloatArray(16); val trimStart = FloatArray(16); val trimLength = FloatArray(16)
@@ -1112,8 +1112,8 @@ class MainActivity : Activity() {
                 val raw = field.text.toString().trim()
                 val tokens = if (raw.isBlank()) emptyList() else raw.split(Regex("[,\\s]+"))
                 val values = tokens.mapNotNull { it.toIntOrNull() }
-                if (raw.isNotBlank() && (values.isEmpty() || values.size > 16 || values.size != tokens.size || values.any { it !in 1..16 })) {
-                    Toast.makeText(this, "Use 1–16 pattern numbers, up to 16 entries", Toast.LENGTH_LONG).show()
+                if (raw.isNotBlank() && (values.isEmpty() || values.size > 128 || values.size != tokens.size || values.any { it !in 1..16 })) {
+                    Toast.makeText(this, "Use 1–16 pattern numbers, up to 128 entries", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
                 patternChain = values.map { it - 1 }.toIntArray()
@@ -1137,17 +1137,37 @@ class MainActivity : Activity() {
     }
 
     private fun chooseSwing() {
-        val options = arrayOf("0%  •  Straight", "10%", "20%", "30%", "40%", "45%")
-        val values = intArrayOf(0, 10, 20, 30, 40, 45)
-        val selected = values.indexOf(swingPercent).coerceAtLeast(0)
+        val valueLabel = TextView(this).apply {
+            text = "SWING • ${swingPercent}%"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        val slider = SeekBar(this).apply { max = 45; progress = swingPercent }
+        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) valueLabel.text = "SWING • ${progress}%"
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), dp(4))
+            addView(valueLabel)
+            addView(slider)
+        }
         AlertDialog.Builder(this).setTitle("SWING")
-            .setSingleChoiceItems(options, selected) { dialog, which ->
-                swingPercent = values[which]
+            .setMessage("Adjust the timing offset between alternating steps. 0% is straight; maximum is 45%.")
+            .setView(content)
+            .setNegativeButton("CANCEL", null)
+            .setPositiveButton("APPLY") { _, _ ->
+                swingPercent = slider.progress
                 nativeSetSwing(swingPercent)
                 sampleStatus.text = "SWING • ${swingPercent}%"
                 scheduleProjectAutosave()
-                dialog.dismiss()
-            }.setNegativeButton("CLOSE", null).show()
+            }.show()
     }
 
     private fun showTempoEntry() {
