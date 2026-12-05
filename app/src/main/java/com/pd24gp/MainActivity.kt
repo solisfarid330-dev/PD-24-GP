@@ -940,6 +940,9 @@ class MainActivity : Activity() {
             padFilterResonance[pad] = 0.707f
             padTrimStart[pad] = 0f
             padTrimLength[pad] = 1f
+            nativeSetPadTone(pad, 0f, 1f)
+            nativeSetPadFilter(pad, 20000f, 0.707f)
+            nativeSetPadTrim(pad, 0f, 1f)
         }
         for (pattern in 0 until 16) {
             for (track in 0 until 16) {
