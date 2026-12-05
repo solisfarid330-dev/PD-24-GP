@@ -1483,7 +1483,8 @@ class MainActivity : Activity() {
     }
     private fun updateSampleCount() {
         val count = loadedPads.count { it }
-        sampleStatus.text = "$count / 16 PADS READY  •  8 MELODIC / 8 DRUM"
+        val usedSeconds = sampleMemoryFrames().toDouble() / SAMPLE_RATE
+        sampleStatus.text = String.format(Locale.US, "%d / 16 PADS  •  %.1f / 40s MEMORY", count, usedSeconds)
         refreshPadVisuals()
     }
 
