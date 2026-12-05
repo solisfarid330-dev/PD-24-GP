@@ -67,3 +67,11 @@ These are functional behavior targets. Exact durations, loop capture lengths, sc
 ## Implementation note
 
 The 16 effects are not all the same kind of DSP. Keys 1–12 and 15 primarily affect audio playback; keys 13–14 also alter rhythmic/sequencer behavior. They must share one event/routing model without forcing every effect into the same DSP algorithm.
+
+
+## Pattern effect event behaviour (refinement)
+- In WRITE mode, selecting an effect stores it at the current sequencer playhead step. If the sequencer is stopped, the event is stored at step 1.
+- Storing a pattern effect must not immediately change the live/global effect. It becomes active when playback reaches its stored step.
+- An effect event remains active for subsequent steps until another effect event changes it. At the start of each pattern cycle, playback resets to dry unless that pattern has an event at step 1.
+- Switching patterns restarts their playhead at step 1 and resets the active effect to dry before that pattern's own events are encountered.
+- FX 16 clears all stored effect events in the current pattern. Outside WRITE mode it selects dry playback immediately.
