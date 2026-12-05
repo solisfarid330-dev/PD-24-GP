@@ -130,8 +130,10 @@ public:
     }
     void setPattern(int pattern) {
         if (pattern >= 0 && pattern < kPatternCount) {
-            gActivePattern.store(pattern);
+            gActivePattern.store(pattern, std::memory_order_release);
             gActiveEffect.store(16, std::memory_order_release);
+            gCurrentStep.store(0, std::memory_order_release);
+            gRestartSequencer.store(true, std::memory_order_release);
         }
     }
     void setSequencerPlaying(bool playing) { gRestartSequencer.store(true); gSequencerPlaying.store(playing); }
@@ -161,7 +163,10 @@ public:
 
         if (gRestartSequencer.exchange(false)) {
             currentStep_ = 0;
+            gCurrentStep.store(0, std::memory_order_release);
             framesUntilNextStep_ = 0.0;
+            // Every pattern starts dry; its own stored events re-enable effects.
+            gActiveEffect.store(16, std::memory_order_release);
         }
         // Update filter coefficients once per audio block, not per sample.
         for (int pad = 0; pad < kPadCount; ++pad) {
@@ -182,7 +187,12 @@ public:
             if (sequencerActive && framesUntilNextStep_ <= 0.0) {
                 gCurrentStep.store(currentStep_);
                 const int eventEffect = gEffectSteps[static_cast<size_t>(activePattern)][static_cast<size_t>(currentStep_)].load(std::memory_order_acquire);
-                if (eventEffect > 0) gActiveEffect.store(eventEffect, std::memory_order_release);
+                if (eventEffect > 0) {
+                    gActiveEffect.store(eventEffect, std::memory_order_release);
+                } else if (currentStep_ == 0) {
+                    // Clear any effect left over from the previous pattern cycle.
+                    gActiveEffect.store(16, std::memory_order_release);
+                }
                 for (int pad = 0; pad < kPadCount; ++pad) {
                     if (gSteps[static_cast<size_t>(activePattern)][static_cast<size_t>(pad)]
                             [static_cast<size_t>(currentStep_)].load()) {
@@ -540,14 +550,17 @@ Java_com_pd24gp_MainActivity_nativeSetEffect(JNIEnv*, jclass, jint effectId) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_pd24gp_MainActivity_nativeSetEffectEvent(JNIEnv*, jclass, jint pattern, jint effectId, jboolean writeEnabled) {
+Java_com_pd24gp_MainActivity_nativeSetEffectEvent(JNIEnv*, jclass, jint pattern, jint step, jint effectId, jboolean writeEnabled) {
     const int bounded = std::clamp(static_cast<int>(effectId), 1, 16);
     if (!gCallback) return;
     if (writeEnabled == JNI_TRUE) {
+        // Pattern effects are stored only. They become audible when playback reaches
+        // their step, rather than changing the live/global effect immediately.
         if (bounded == 16) gCallback->clearEffectEvents(pattern);
-        else gCallback->setEffectEvent(pattern, gCurrentStep.load(std::memory_order_acquire), bounded);
+        else gCallback->setEffectEvent(pattern, step, bounded);
+    } else {
+        gCallback->setEffect(bounded);
     }
-    gCallback->setEffect(bounded);
 }
 
 extern "C" JNIEXPORT void JNICALL
