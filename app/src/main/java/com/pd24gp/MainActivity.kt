@@ -41,6 +41,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.math.exp
 import java.util.concurrent.Executors
+import com.github.axet.lamejni.Lame
 
 class MainActivity : Activity() {
 
@@ -49,6 +50,7 @@ class MainActivity : Activity() {
         private const val REQUEST_MIC_PERMISSION = 2402
         private const val REQUEST_EXPORT_PROJECT = 2403
         private const val REQUEST_IMPORT_PROJECT = 2404
+        private const val REQUEST_EXPORT_PERFORMANCE = 2405
         private const val SAMPLE_RATE = 48000
         private const val MIC_CAPTURE_SECONDS = 2
         private const val PROJECT_MAGIC = 0x50443234
@@ -82,6 +84,10 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativePatternHasEffectEvents(pattern: Int): Boolean
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
         @JvmStatic external fun nativeGetCurrentStep(): Int
+        @JvmStatic external fun nativeBeginRecording(): Boolean
+        @JvmStatic external fun nativeStopRecording()
+        @JvmStatic external fun nativeReadRecordedFrames(output: FloatArray): Int
+        @JvmStatic external fun nativeRecordingOverflow(): Boolean
     }
 
     private lateinit var audioStatus: TextView
@@ -135,6 +141,13 @@ class MainActivity : Activity() {
     private val patternSteps = Array(16) { Array(16) { BooleanArray(16) } }
     private val decoderExecutor = Executors.newSingleThreadExecutor()
     private val projectExecutor = Executors.newSingleThreadExecutor()
+    private val recordingExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var recordingStopRequested = false
+    @Volatile private var recordingPreparing = false
+    @Volatile private var recordingActive = false
+    @Volatile private var activityDestroyed = false
+    private var performanceTempFile: File? = null
+    private lateinit var performanceRecordButton: Button
     private val projectDirectory by lazy { File(filesDir, "projects") }
     private val autosaveFile by lazy { File(projectDirectory, "autosave.pd24") }
     private var currentProjectName = "Untitled"
