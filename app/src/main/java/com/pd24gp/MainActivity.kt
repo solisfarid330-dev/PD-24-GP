@@ -537,7 +537,7 @@ class MainActivity : Activity() {
                 addView(value, LinearLayout.LayoutParams(dp(58), dp(30)))
             }
         }
-        pitchSlider = SeekBar(this).apply { max = 1000; progress = 1000 }
+        pitchSlider = SeekBar(this).apply { max = 48; progress = 24 }
         pitchValue = TextView(this).apply {
             text = "+0.0 st"
             textSize = 10f
@@ -557,16 +557,19 @@ class MainActivity : Activity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 if (filterMode) {
-                    val cutoff = (20.0 * Math.pow(1000.0, progress / 1000.0)).toFloat()
+                    val rawCutoff = 20.0 * Math.pow(1000.0, progress / 1000.0)
+                    val cutoff = (Math.round(rawCutoff / 10.0) * 10.0).toFloat().coerceIn(20f, 20000f)
                     padFilterCutoff[selectedPad] = cutoff
+                    val snappedProgress = (Math.log(cutoff / 20.0) / Math.log(1000.0) * 1000.0).toInt().coerceIn(0, 1000)
+                    if (seekBar?.progress != snappedProgress) seekBar?.progress = snappedProgress
                     pitchValue.text = formatCutoff(cutoff)
                     nativeSetPadFilter(selectedPad, cutoff, padFilterResonance[selectedPad])
                 } else if (trimMode) {
-                    padTrimStart[selectedPad] = (progress / 1000f).coerceIn(0f, 0.99f)
+                    padTrimStart[selectedPad] = (progress / 200f).coerceIn(0f, 0.99f)
                     pitchValue.text = String.format(Locale.US, "%.1f%%", padTrimStart[selectedPad] * 100f)
                     nativeSetPadTrim(selectedPad, padTrimStart[selectedPad], padTrimLength[selectedPad])
                 } else {
-                    padPitchSemitones[selectedPad] = (progress / 1000f * 24f) - 12f
+                    padPitchSemitones[selectedPad] = -12f + progress * 0.5f
                     pitchValue.text = String.format(Locale.US, "%+.1f st", padPitchSemitones[selectedPad])
                     nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], padVolume[selectedPad] / 100f)
                 }
@@ -578,12 +581,12 @@ class MainActivity : Activity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 if (filterMode) {
-                    val resonance = 0.5f + progress / 100f
+                    val resonance = 0.5f + progress * 0.5f
                     padFilterResonance[selectedPad] = resonance
-                    volumeValue.text = String.format(Locale.US, "Q %.2f", resonance)
+                    volumeValue.text = String.format(Locale.US, "Q %.1f", resonance)
                     nativeSetPadFilter(selectedPad, padFilterCutoff[selectedPad], resonance)
                 } else if (trimMode) {
-                    padTrimLength[selectedPad] = (progress / 1000f).coerceIn(0.01f, 1f)
+                    padTrimLength[selectedPad] = (progress / 200f).coerceIn(0.01f, 1f)
                     volumeValue.text = String.format(Locale.US, "%.1f%%", padTrimLength[selectedPad] * 100f)
                     nativeSetPadTrim(selectedPad, padTrimStart[selectedPad], padTrimLength[selectedPad])
                 } else {
@@ -1618,19 +1621,20 @@ class MainActivity : Activity() {
         filterModeButton.setBackgroundColor(if (filterMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
         trimModeButton.setBackgroundColor(if (trimMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
         if (filterMode) {
-            volumeSlider.max = 950
+            pitchSlider.max = 1000
+            volumeSlider.max = 19
             pitchSlider.progress = (Math.log(padFilterCutoff[selectedPad].coerceIn(20f, 20000f) / 20.0) / Math.log(1000.0) * 1000.0).toInt().coerceIn(0, 1000)
-            volumeSlider.progress = ((padFilterResonance[selectedPad] - 0.5f) * 100f).toInt().coerceIn(0, 950)
+            volumeSlider.progress = ((padFilterResonance[selectedPad] - 0.5f) * 2f).toInt().coerceIn(0, 19)
             pitchValue.text = formatCutoff(padFilterCutoff[selectedPad])
-            volumeValue.text = String.format(Locale.US, "Q %.2f", padFilterResonance[selectedPad])
+            volumeValue.text = String.format(Locale.US, "Q %.1f", padFilterResonance[selectedPad])
             nativeSetPadFilter(selectedPad, padFilterCutoff[selectedPad], padFilterResonance[selectedPad])
             (pitchSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "A  CUTOFF" }
             (volumeSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "B  RESON." }
         } else if (trimMode) {
-            pitchSlider.max = 1000
-            volumeSlider.max = 1000
-            pitchSlider.progress = (padTrimStart[selectedPad] * 1000f).toInt().coerceIn(0, 990)
-            volumeSlider.progress = (padTrimLength[selectedPad] * 1000f).toInt().coerceIn(10, 1000)
+            pitchSlider.max = 198
+            volumeSlider.max = 200
+            pitchSlider.progress = (padTrimStart[selectedPad] * 200f).toInt().coerceIn(0, 198)
+            volumeSlider.progress = (padTrimLength[selectedPad] * 200f).toInt().coerceIn(2, 200)
             pitchValue.text = String.format(Locale.US, "%.1f%%", padTrimStart[selectedPad] * 100f)
             volumeValue.text = String.format(Locale.US, "%.1f%%", padTrimLength[selectedPad] * 100f)
             nativeSetPadTrim(selectedPad, padTrimStart[selectedPad], padTrimLength[selectedPad])
@@ -1638,7 +1642,9 @@ class MainActivity : Activity() {
             (volumeSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "B  LENGTH" }
         } else {
             volumeSlider.max = 100
-            pitchSlider.progress = ((padPitchSemitones[selectedPad] + 12f) / 24f * 1000f).toInt().coerceIn(0, 1000)
+            pitchSlider.max = 48
+            pitchSlider.progress = ((padPitchSemitones[selectedPad] + 12f) * 2f).toInt().coerceIn(0, 48)
+            volumeSlider.max = 100
             volumeSlider.progress = padVolume[selectedPad]
             pitchValue.text = String.format(Locale.US, "%+.1f st", padPitchSemitones[selectedPad])
             volumeValue.text = "${padVolume[selectedPad]}%"
