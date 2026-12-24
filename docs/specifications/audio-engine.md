@@ -35,9 +35,10 @@ This document captures the agreed engineering direction. Unverified details rema
 - Live note capture and step scheduling are handled by the native sample-clocked audio callback, not UI timers. The recording quantise setting supports 1/16, 1/8, and 1/4 note grids; default is 1/16.
 - Swing is a continuous 0–45% timing adjustment, default 0%. Alternating step durations are lengthened/shortened in pairs while preserving the pair's average duration.
 - Pattern chaining supports an ordered list of up to 128 pattern entries. Patterns may be repeated in the chain; the chain loops until playback is stopped. An empty chain preserves single-pattern playback.
-- Pattern steps, quantise setting, swing, and chain are saved in the version-2 project format. Version-1 projects remain importable with default sequencer settings.
-- A sample-frame-based master clock schedules notes, effect events, swing, and chain transitions in the native audio engine.
-- Parameter locks are still a separate future sequencer feature.
+- Pattern steps, quantise setting, swing, chain, and parameter locks are saved in the version-3 project format. Version-1 and version-2 projects remain importable with default parameter-lock data.
+- Parameter locks are stored per pattern, sound track, and step. In stopped WRITE mode, long-press an enabled step to open its lock editor. Adjust the selected sound with the existing TONE, FILTER, or TRIM controls, then choose which current values that step should override: pitch, volume, filter cutoff, filter resonance, trim start, and/or trim length.
+- Locked values are applied only to the voice triggered by that pattern step; other steps and live pad playing continue to use the sound's normal settings. A step's locks are cleared when its note is removed, can be cleared independently in the lock editor, and are included when copying a pattern.
+- A sample-frame-based master clock schedules notes, effect events, parameter locks, swing, and chain transitions in the native audio engine.
 
 ## Voice management
 
@@ -48,7 +49,7 @@ A four-voice shared pool is a provisional hypothesis, not a confirmed hardware s
 - Capture the app's internal final output, not microphone or speaker loopback.
 - Recording must not interrupt playback or introduce noticeable latency.
 - Save performance recordings locally as MP3 after stopping capture; encoder licensing and integration require review.
-- Projects preserve editable state, samples, patterns, tempo, swing, and settings.
+- Projects preserve editable state, samples, patterns, tempo, swing, parameter locks, and settings.
 - Projects and rendered performance recordings are separate local assets.
 
 ## Sample management — first implementation
@@ -64,7 +65,7 @@ A four-voice shared pool is a provisional hypothesis, not a confirmed hardware s
 ## Local project persistence — first implementation
 
 - Projects are stored in the app's private on-device `filesDir/projects` directory; no backend or account is involved.
-- The versioned `.pd24` binary project format stores all 16 sample buffers and their sample rates, all per-pad Tone/Filter/Trim values, the complete 16 × 16 × 16 note-step matrix, the 16 × 16 effect-event matrix, tempo, selected pad/pattern, and Overlap/Retrigger preference.
+- The versioned `.pd24` binary project format stores all 16 sample buffers and their sample rates, all per-pad Tone/Filter/Trim values, the complete 16 × 16 × 16 note-step matrix, the 16 × 16 effect-event matrix, per-step parameter locks, tempo, selected pad/pattern, and Overlap/Retrigger preference.
 - A rolling `autosave.pd24` recovery file is updated after edits and when the app pauses. Startup restores this working session instead of regenerating the starter bank.
 - Named projects can be saved and loaded from the PROJECTS menu. Loading replaces the current working session; the loaded project is then autosaved as the active session.
 - Project writes use a temporary file and backup/rename replacement so an interrupted write is less likely to destroy the previous saved version.
