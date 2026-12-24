@@ -21,6 +21,7 @@ import android.content.pm.PackageManager
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.GridLayout
 import android.widget.LinearLayout
@@ -54,7 +55,7 @@ class MainActivity : Activity() {
         private const val SAMPLE_RATE = 48000
         private const val MIC_CAPTURE_SECONDS = 2
         private const val PROJECT_MAGIC = 0x50443234
-        private const val PROJECT_VERSION = 2
+        private const val PROJECT_VERSION = 3
         private const val MAX_PROJECT_SAMPLE_FRAMES = SAMPLE_RATE * 40
         init { System.loadLibrary("pd24_audio") }
 
@@ -82,6 +83,9 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeGetStoredEffectEvent(pattern: Int, step: Int): Int
         @JvmStatic external fun nativeSetStoredEffectEvent(pattern: Int, step: Int, effectId: Int)
         @JvmStatic external fun nativePatternHasEffectEvents(pattern: Int): Boolean
+        @JvmStatic external fun nativeSetStepParameterLock(pattern: Int, pad: Int, step: Int, mask: Int, pitch: Float, volume: Float, cutoff: Float, resonance: Float, trimStart: Float, trimLength: Float)
+        @JvmStatic external fun nativePatternHasParameterLocks(pattern: Int): Boolean
+        @JvmStatic external fun nativeCopyParameterLocks(source: Int, destination: Int)
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
         @JvmStatic external fun nativeGetCurrentStep(): Int
         @JvmStatic external fun nativeGetActivePattern(): Int
@@ -148,6 +152,8 @@ class MainActivity : Activity() {
     private var swingPercent = 0
     private var patternChain = IntArray(0)
     private val patternSteps = Array(16) { Array(16) { BooleanArray(16) } }
+    private data class StepParameterLock(var mask: Int = 0, var pitch: Float = 0f, var volume: Float = 1f, var cutoff: Float = 20000f, var resonance: Float = 0.707f, var trimStart: Float = 0f, var trimLength: Float = 1f)
+    private val stepParameterLocks = Array(16) { Array(16) { Array(16) { StepParameterLock() } } }
     private val decoderExecutor = Executors.newSingleThreadExecutor()
     private val projectExecutor = Executors.newSingleThreadExecutor()
     private val recordingExecutor = Executors.newSingleThreadExecutor()
@@ -171,7 +177,7 @@ class MainActivity : Activity() {
         val pitch: FloatArray, val volume: IntArray,
         val cutoff: FloatArray, val resonance: FloatArray, val trimStart: FloatArray,
         val trimLength: FloatArray, val steps: Array<Array<BooleanArray>>,
-        val effects: Array<IntArray>, val samples: Array<FloatArray>, val sampleRates: IntArray
+        val effects: Array<IntArray>, val locks: Array<Array<Array<StepParameterLock>>>, val samples: Array<FloatArray>, val sampleRates: IntArray
     )
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -451,6 +457,10 @@ class MainActivity : Activity() {
                                 val enabled = !patternSteps[currentPattern][selectedPad][index]
                                 patternSteps[currentPattern][selectedPad][index] = enabled
                                 nativeSetStep(currentPattern, selectedPad, index, enabled)
+                                if (!enabled) {
+                                    stepParameterLocks[currentPattern][selectedPad][index] = StepParameterLock()
+                                    nativeSetStepParameterLock(currentPattern, selectedPad, index, 0, 0f, 1f, 20000f, 0.707f, 0f, 1f)
+                                }
                                 scheduleProjectAutosave()
                                 padStatus.text = "PATTERN ${currentPattern + 1} • SOUND ${selectedPad + 1} • STEP ${index + 1}"
                                 sampleStatus.text = if (enabled) "STEP ${index + 1} ENABLED" else "STEP ${index + 1} CLEARED"
@@ -466,6 +476,12 @@ class MainActivity : Activity() {
                     refreshPadVisuals()
                     refreshToneControls()
                     refreshControlState()
+                }
+                setOnLongClickListener {
+                    if (sequencerEditMode && !sequencerPlaying) {
+                        showStepParameterLockEditor(index)
+                        true
+                    } else false
                 }
             }
             padButtons[index] = pad
@@ -672,13 +688,14 @@ class MainActivity : Activity() {
         val effects = Array(16) { pattern -> IntArray(16) { step -> nativeGetStoredEffectEvent(pattern, step) } }
         for (pattern in 0 until 16) syncPatternStepsFromNative(pattern)
         val steps = Array(16) { pattern -> Array(16) { track -> patternSteps[pattern][track].clone() } }
+        val locks = Array(16) { p -> Array(16) { t -> Array(16) { st -> stepParameterLocks[p][t][st].copy() } } }
         return ProjectSnapshot(
             name, tempoBpm, selectedPad, currentPattern,
             getSharedPreferences("pd24_settings", MODE_PRIVATE).getBoolean("retrigger_mode", false),
             quantizeSteps, swingPercent, patternChain.clone(),
             padPitchSemitones.clone(), padVolume.clone(), padFilterCutoff.clone(),
             padFilterResonance.clone(), padTrimStart.clone(), padTrimLength.clone(),
-            steps, effects, samples, sampleRates
+            steps, effects, locks, samples, sampleRates
         )
     }
 
@@ -696,6 +713,11 @@ class MainActivity : Activity() {
         }
         for (p in 0 until 16) for (track in 0 until 16) for (step in 0 until 16) out.writeBoolean(snapshot.steps[p][track][step])
         for (p in 0 until 16) for (step in 0 until 16) out.writeInt(snapshot.effects[p][step])
+        for (p in 0 until 16) for (track in 0 until 16) for (step in 0 until 16) {
+            val lock = snapshot.locks[p][track][step]
+            out.writeInt(lock.mask); out.writeFloat(lock.pitch); out.writeFloat(lock.volume)
+            out.writeFloat(lock.cutoff); out.writeFloat(lock.resonance); out.writeFloat(lock.trimStart); out.writeFloat(lock.trimLength)
+        }
         for (pad in 0 until 16) {
             val data = snapshot.samples[pad]
             out.writeInt(snapshot.sampleRates[pad]); out.writeInt(data.size)
@@ -748,6 +770,17 @@ class MainActivity : Activity() {
         for (p in 0 until 16) for (t in 0 until 16) for (st in 0 until 16) steps[p][t][st] = input.readBoolean()
         val effects = Array(16) { IntArray(16) }
         for (p in 0 until 16) for (st in 0 until 16) effects[p][st] = input.readInt().also { require(it in 0..15) }
+        val locks = Array(16) { Array(16) { Array(16) { StepParameterLock() } } }
+        if (version >= 3) for (p in 0 until 16) for (track in 0 until 16) for (step in 0 until 16) {
+            val mask = input.readInt().also { require(it in 0..63) }
+            val pitchValue = input.readFloat().also { require(it.isFinite() && it in -12f..12f) }
+            val volumeValue = input.readFloat().also { require(it.isFinite() && it in 0f..1f) }
+            val cutoffValue = input.readFloat().also { require(it.isFinite() && it in 20f..20000f) }
+            val resonanceValue = input.readFloat().also { require(it.isFinite() && it in 0.5f..10f) }
+            val trimStartValue = input.readFloat().also { require(it.isFinite() && it in 0f..0.99f) }
+            val trimLengthValue = input.readFloat().also { require(it.isFinite() && it in 0.01f..1f) }
+            locks[p][track][step] = StepParameterLock(mask, pitchValue, volumeValue, cutoffValue, resonanceValue, trimStartValue, trimLengthValue)
+        }
         val samples = Array(16) { FloatArray(0) }
         val rates = IntArray(16) { SAMPLE_RATE }
         var totalFrames = 0L
@@ -761,7 +794,7 @@ class MainActivity : Activity() {
             }
         }
         return ProjectSnapshot(name, tempo, selected, pattern, retrigger, quantize, swing, chain, pitch, volume, cutoff,
-            resonance, trimStart, trimLength, steps, effects, samples, rates)
+            resonance, trimStart, trimLength, steps, effects, locks, samples, rates)
     }
 
     private fun readProjectFile(file: File): ProjectSnapshot {
@@ -801,6 +834,11 @@ class MainActivity : Activity() {
             nativeSetStep(p, track, step, snapshot.steps[p][track][step])
         }
         for (p in 0 until 16) for (step in 0 until 16) nativeSetStoredEffectEvent(p, step, snapshot.effects[p][step])
+        for (p in 0 until 16) for (track in 0 until 16) for (step in 0 until 16) {
+            val lock = snapshot.locks[p][track][step].copy()
+            stepParameterLocks[p][track][step] = lock
+            nativeSetStepParameterLock(p, track, step, lock.mask, lock.pitch, lock.volume, lock.cutoff, lock.resonance, lock.trimStart, lock.trimLength)
+        }
         nativeSetPattern(currentPattern); nativeSetTempo(tempoBpm); nativeSetSequencerPlaying(false)
         nativeSetSwing(swingPercent); nativeSetPatternChain(patternChain)
         nativeSetRetriggerMode(snapshot.retrigger)
@@ -1036,6 +1074,10 @@ class MainActivity : Activity() {
                 }
             }
             for (step in 0 until 16) nativeSetStoredEffectEvent(pattern, step, 0)
+            for (track in 0 until 16) for (step in 0 until 16) {
+                stepParameterLocks[pattern][track][step] = StepParameterLock()
+                nativeSetStepParameterLock(pattern, track, step, 0, 0f, 1f, 20000f, 0.707f, 0f, 1f)
+            }
         }
 
         preferencesResetToDefaults()
@@ -1094,6 +1136,56 @@ class MainActivity : Activity() {
         if (values.size != 256) return
         for (track in 0 until 16) for (step in 0 until 16)
             patternSteps[pattern][track][step] = values[track * 16 + step]
+    }
+
+    private fun showStepParameterLockEditor(step: Int) {
+        if (step !in 0..15 || !patternSteps[currentPattern][selectedPad][step]) {
+            Toast.makeText(this, "Enable this step first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val lock = stepParameterLocks[currentPattern][selectedPad][step]
+        val labels = arrayOf("PITCH", "VOLUME", "FILTER CUTOFF", "FILTER RESONANCE", "TRIM START", "TRIM LENGTH")
+        val bits = intArrayOf(1, 2, 4, 8, 16, 32)
+        val defaultMask = when { filterMode -> 4 or 8; trimMode -> 16 or 32; else -> 1 or 2 }
+        val initialMask = if (lock.mask == 0) defaultMask else lock.mask
+        val checks = Array(6) { i -> CheckBox(this).apply {
+            text = labels[i]
+            isChecked = (initialMask and bits[i]) != 0
+            textSize = 13f
+        } }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(4), dp(18), dp(4))
+            addView(TextView(this@MainActivity).apply {
+                text = "Adjust this sound with TONE, FILTER, or TRIM first. Then choose which current values this step should override."
+                textSize = 12f
+                setTextColor(Color.LTGRAY)
+                setPadding(0, 0, 0, dp(8))
+            })
+            checks.forEach { addView(it) }
+        }
+        AlertDialog.Builder(this).setTitle("STEP ${step + 1} • PARAMETER LOCK")
+            .setView(content)
+            .setNeutralButton("CLEAR LOCKS") { _, _ ->
+                stepParameterLocks[currentPattern][selectedPad][step] = StepParameterLock()
+                nativeSetStepParameterLock(currentPattern, selectedPad, step, 0, 0f, 1f, 20000f, 0.707f, 0f, 1f)
+                sampleStatus.text = "PARAMETER LOCKS CLEARED • STEP ${step + 1}"
+                refreshPadVisuals()
+                scheduleProjectAutosave()
+            }
+            .setNegativeButton("CANCEL", null)
+            .setPositiveButton("STORE") { _, _ ->
+                var mask = 0
+                checks.forEachIndexed { i, check -> if (check.isChecked) mask = mask or bits[i] }
+                val saved = StepParameterLock(mask, padPitchSemitones[selectedPad], padVolume[selectedPad] / 100f,
+                    padFilterCutoff[selectedPad], padFilterResonance[selectedPad], padTrimStart[selectedPad], padTrimLength[selectedPad])
+                stepParameterLocks[currentPattern][selectedPad][step] = saved
+                nativeSetStepParameterLock(currentPattern, selectedPad, step, mask, saved.pitch, saved.volume,
+                    saved.cutoff, saved.resonance, saved.trimStart, saved.trimLength)
+                sampleStatus.text = if (mask == 0) "NO PARAMETERS LOCKED • STEP ${step + 1}" else "PARAMETERS LOCKED • STEP ${step + 1}"
+                refreshPadVisuals()
+                scheduleProjectAutosave()
+            }.show()
     }
 
     private fun showSequencerSetup() {
@@ -1227,7 +1319,7 @@ class MainActivity : Activity() {
             return
         }
         val hasContent = patternSteps[destination].any { track -> track.any { it } } ||
-                nativePatternHasEffectEvents(destination)
+                nativePatternHasEffectEvents(destination) || nativePatternHasParameterLocks(destination)
         val performCopy = {
             for (track in 0 until 16) {
                 for (step in 0 until 16) {
@@ -1237,6 +1329,9 @@ class MainActivity : Activity() {
                 }
             }
             nativeCopyEffectEvents(currentPattern, destination)
+            nativeCopyParameterLocks(currentPattern, destination)
+            for (track in 0 until 16) for (step in 0 until 16)
+                stepParameterLocks[destination][track][step] = stepParameterLocks[currentPattern][track][step].copy()
             scheduleProjectAutosave()
             sampleStatus.text = "PATTERN ${currentPattern + 1} COPIED TO ${destination + 1}"
             refreshPadVisuals()
@@ -1244,7 +1339,7 @@ class MainActivity : Activity() {
         if (hasContent) {
             AlertDialog.Builder(this)
                 .setTitle("Overwrite pattern ${destination + 1}?")
-                .setMessage("This replaces all note steps and stored effect events in pattern ${destination + 1} with a copy of pattern ${currentPattern + 1}.")
+                .setMessage("This replaces all note steps, stored effects, and parameter locks in pattern ${destination + 1} with a copy of pattern ${currentPattern + 1}.")
                 .setNegativeButton("CANCEL", null)
                 .setPositiveButton("COPY") { _, _ -> performCopy() }
                 .show()
@@ -1481,7 +1576,8 @@ class MainActivity : Activity() {
                     text = "SL " + (index + 1).toString().padStart(2, '0')
                     setBackgroundColor(if (index == lastTriggeredSlice) Color.rgb(105, 125, 140) else Color.rgb(48, 48, 48))
                 } else if (sequencerEditMode && !sequencerPlaying) {
-                    text = (index + 1).toString().padStart(2, '0')
+                    val hasLock = stepParameterLocks[currentPattern][selectedPad][index].mask != 0
+                    text = (index + 1).toString().padStart(2, '0') + if (hasLock) " *" else ""
                     val isActiveStep = patternSteps[currentPattern][selectedPad][index]
                     val isPlayhead = sequencerPlaying && nativeGetCurrentStep() == index
                     setBackgroundColor(
