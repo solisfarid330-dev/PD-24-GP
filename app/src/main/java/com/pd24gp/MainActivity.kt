@@ -1144,29 +1144,35 @@ class MainActivity : Activity() {
             return
         }
         val lock = stepParameterLocks[currentPattern][selectedPad][step]
-        val labels = arrayOf("PITCH", "VOLUME", "FILTER CUTOFF", "FILTER RESONANCE", "TRIM START", "TRIM LENGTH")
-        val bits = intArrayOf(1, 2, 4, 8, 16, 32)
-        val defaultMask = when { filterMode -> 4 or 8; trimMode -> 16 or 32; else -> 1 or 2 }
-        val initialMask = if (lock.mask == 0) defaultMask else lock.mask
-        val checks = Array(6) { i -> CheckBox(this).apply {
+        val modeName: String
+        val labels: Array<String>
+        val bits: IntArray
+        when {
+            filterMode -> { modeName = "FILTER"; labels = arrayOf("CUTOFF", "RESONANCE"); bits = intArrayOf(4, 8) }
+            trimMode -> { modeName = "TRIM"; labels = arrayOf("START", "LENGTH"); bits = intArrayOf(16, 32) }
+            else -> { modeName = "TONE"; labels = arrayOf("PITCH", "VOLUME"); bits = intArrayOf(1, 2) }
+        }
+        val pairMask = bits[0] or bits[1]
+        val hasPairLocks = (lock.mask and pairMask) != 0
+        val checks = Array(2) { i -> CheckBox(this).apply {
             text = labels[i]
-            isChecked = (initialMask and bits[i]) != 0
+            isChecked = if (hasPairLocks) (lock.mask and bits[i]) != 0 else true
             textSize = 13f
         } }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(4), dp(18), dp(4))
             addView(TextView(this@MainActivity).apply {
-                text = "Adjust this sound with TONE, FILTER, or TRIM first. Then choose which current values this step should override."
+                text = "Adjust the selected sound's $modeName controls first. Store captures the checked values for this step and preserves locks from the other modes."
                 textSize = 12f
                 setTextColor(Color.LTGRAY)
                 setPadding(0, 0, 0, dp(8))
             })
             checks.forEach { addView(it) }
         }
-        AlertDialog.Builder(this).setTitle("STEP ${step + 1} • PARAMETER LOCK")
+        AlertDialog.Builder(this).setTitle("STEP ${step + 1} • $modeName LOCK")
             .setView(content)
-            .setNeutralButton("CLEAR LOCKS") { _, _ ->
+            .setNeutralButton("CLEAR ALL LOCKS") { _, _ ->
                 stepParameterLocks[currentPattern][selectedPad][step] = StepParameterLock()
                 nativeSetStepParameterLock(currentPattern, selectedPad, step, 0, 0f, 1f, 20000f, 0.707f, 0f, 1f)
                 sampleStatus.text = "PARAMETER LOCKS CLEARED • STEP ${step + 1}"
@@ -1175,14 +1181,23 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("CANCEL", null)
             .setPositiveButton("STORE") { _, _ ->
-                var mask = 0
+                var mask = lock.mask and pairMask.inv()
                 checks.forEachIndexed { i, check -> if (check.isChecked) mask = mask or bits[i] }
-                val saved = StepParameterLock(mask, padPitchSemitones[selectedPad], padVolume[selectedPad] / 100f,
-                    padFilterCutoff[selectedPad], padFilterResonance[selectedPad], padTrimStart[selectedPad], padTrimLength[selectedPad])
+                val saved = lock.copy(mask = mask)
+                if (filterMode) {
+                    if (checks[0].isChecked) saved.cutoff = padFilterCutoff[selectedPad]
+                    if (checks[1].isChecked) saved.resonance = padFilterResonance[selectedPad]
+                } else if (trimMode) {
+                    if (checks[0].isChecked) saved.trimStart = padTrimStart[selectedPad]
+                    if (checks[1].isChecked) saved.trimLength = padTrimLength[selectedPad]
+                } else {
+                    if (checks[0].isChecked) saved.pitch = padPitchSemitones[selectedPad]
+                    if (checks[1].isChecked) saved.volume = padVolume[selectedPad] / 100f
+                }
                 stepParameterLocks[currentPattern][selectedPad][step] = saved
-                nativeSetStepParameterLock(currentPattern, selectedPad, step, mask, saved.pitch, saved.volume,
+                nativeSetStepParameterLock(currentPattern, selectedPad, step, saved.mask, saved.pitch, saved.volume,
                     saved.cutoff, saved.resonance, saved.trimStart, saved.trimLength)
-                sampleStatus.text = if (mask == 0) "NO PARAMETERS LOCKED • STEP ${step + 1}" else "PARAMETERS LOCKED • STEP ${step + 1}"
+                sampleStatus.text = if (saved.mask == 0) "NO PARAMETERS LOCKED • STEP ${step + 1}" else "$modeName LOCK STORED • STEP ${step + 1}"
                 refreshPadVisuals()
                 scheduleProjectAutosave()
             }.show()
