@@ -633,16 +633,21 @@ Java_com_pd24gp_MainActivity_nativeSetPadTrim(JNIEnv*, jclass, jint pad, jfloat 
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeTriggerPad(JNIEnv*, jclass, jint pad) {
+    if (pad < 0 || pad >= kPadCount) return;
+    std::lock_guard<std::mutex> lock(gStreamMutex);
     if (gCallback && streamIsRunning()) gCallback->triggerPad(pad);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeTriggerSlice(JNIEnv*, jclass, jint pad, jint sliceIndex, jint sliceCount) {
+    if (pad < 0 || pad >= kPadCount) return;
+    std::lock_guard<std::mutex> lock(gStreamMutex);
     if (gCallback && streamIsRunning()) gCallback->triggerSlice(pad, sliceIndex, sliceCount);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_pd24gp_MainActivity_nativeBeginRecording(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(gStreamMutex);
     if (!streamIsRunning()) return JNI_FALSE;
     gRecordReadIndex.store(0, std::memory_order_relaxed);
     gRecordWriteIndex.store(0, std::memory_order_relaxed);
@@ -809,8 +814,9 @@ Java_com_pd24gp_MainActivity_nativeSetLiveRecording(JNIEnv*, jclass, jboolean en
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeRecordLivePad(JNIEnv*, jclass, jint pad) {
-    if (gLiveRecording.load(std::memory_order_acquire) && gCallback && pad >= 0 && pad < kPadCount)
-        gCallback->recordLivePad(pad);
+    if (pad < 0 || pad >= kPadCount || !gLiveRecording.load(std::memory_order_acquire)) return;
+    std::lock_guard<std::mutex> lock(gStreamMutex);
+    if (gCallback && streamIsRunning()) gCallback->recordLivePad(pad);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetSwing(JNIEnv*, jclass, jint percent) {
@@ -847,7 +853,9 @@ Java_com_pd24gp_MainActivity_nativeSetEffect(JNIEnv*, jclass, jint effectId) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetEffectEvent(JNIEnv*, jclass, jint pattern, jint step, jint effectId, jboolean writeEnabled) {
+    if (pattern < 0 || pattern >= kPatternCount || step < 0 || step >= kStepCount) return;
     const int bounded = std::clamp(static_cast<int>(effectId), 1, 16);
+    std::lock_guard<std::mutex> lock(gStreamMutex);
     if (!gCallback) return;
     if (writeEnabled == JNI_TRUE) {
         // Pattern effects are stored only. They become audible when playback reaches
