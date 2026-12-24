@@ -39,6 +39,9 @@ std::atomic<bool> gRestartSequencer{true};
 std::atomic<bool> gRetriggerMode{false};
 using EffectMatrix = std::array<std::array<std::atomic<int>, kStepCount>, kPatternCount>;
 EffectMatrix gEffectSteps{};
+struct StepParameterLock { std::atomic<int> mask{0}; std::atomic<float> pitch{0.0f}; std::atomic<float> volume{1.0f}; std::atomic<float> cutoff{20000.0f}; std::atomic<float> resonance{0.707f}; std::atomic<float> trimStart{0.0f}; std::atomic<float> trimLength{1.0f}; };
+using ParameterLockMatrix = std::array<std::array<std::array<StepParameterLock, kStepCount>, kPadCount>, kPatternCount>;
+ParameterLockMatrix gParameterLocks{};
 std::atomic<int> gActiveEffect{16};
 std::atomic<int> gPendingEffect{0};
 std::atomic<bool> gLiveRecording{false};
@@ -80,6 +83,14 @@ struct Voice {
     bool active = false;
     float filterIc1 = 0.0f;
     float filterIc2 = 0.0f;
+    bool pitchLocked = false;
+    bool volumeLocked = false;
+    bool filterLocked = false;
+    float lockedPitchRatio = 1.0f;
+    float lockedVolume = 1.0f;
+    float lockedFilterA1 = 1.0f;
+    float lockedFilterA2 = 0.0f;
+    float lockedFilterA3 = 0.0f;
 };
 
 class SamplerCallback final : public oboe::AudioStreamDataCallback {
@@ -243,7 +254,7 @@ public:
                 for (int pad = 0; pad < kPadCount; ++pad) {
                     if (gSteps[static_cast<size_t>(activePattern)][static_cast<size_t>(pad)]
                             [static_cast<size_t>(currentStep_)].load()) {
-                        startVoice(pad);
+                        startVoice(pad, -1, 1, activePattern, currentStep_);
                     }
                 }
                 int rhythmEffect = gActiveEffect.load(std::memory_order_relaxed);
@@ -311,13 +322,15 @@ public:
                     envelope *= x * x * (3.0 - 2.0 * x);
                 }
                 const auto& padParameters = gPadParameters[static_cast<size_t>(voice.pad)];
-                const float padGain = padParameters.volume.load(std::memory_order_relaxed);
-                float pitchRatio = padParameters.pitchRatio.load(std::memory_order_relaxed);
+                const float padGain = voice.volumeLocked ? voice.lockedVolume : padParameters.volume.load(std::memory_order_relaxed);
+                float pitchRatio = voice.pitchLocked ? voice.lockedPitchRatio : padParameters.pitchRatio.load(std::memory_order_relaxed);
                 if (voice.effect == 7) pitchRatio *= 2.0f;
                 else if (voice.effect == 8) pitchRatio *= 0.5f;
                 else if (voice.effect == 11) pitchRatio *= 1.5f;
                 else if (voice.effect == 12) pitchRatio *= 2.5f;
-                const auto& coefficients = filterCoefficients_[static_cast<size_t>(voice.pad)];
+                const FilterCoefficients coefficients = voice.filterLocked
+                        ? FilterCoefficients{voice.lockedFilterA1, voice.lockedFilterA2, voice.lockedFilterA3}
+                        : filterCoefficients_[static_cast<size_t>(voice.pad)];
                 const float v3 = rawSample - voice.filterIc2;
                 const float v1 = coefficients.a1 * voice.filterIc1 + coefficients.a2 * v3;
                 const float v2 = voice.filterIc2 + coefficients.a2 * voice.filterIc1 + coefficients.a3 * v3;
@@ -374,7 +387,7 @@ public:
 private:
     struct FilterCoefficients { float a1 = 1.0f; float a2 = 0.0f; float a3 = 0.0f; };
 
-    void startVoice(int pad, int sliceIndex = -1, int sliceCount = 1) {
+    void startVoice(int pad, int sliceIndex = -1, int sliceCount = 1, int lockPattern = -1, int lockStep = -1) {
         if (pad < 0 || pad >= kPadCount || samples_[static_cast<size_t>(pad)].data.empty()) return;
 
         // In retrigger mode, stop this pad's current voices but leave other pads alone.
@@ -399,9 +412,41 @@ private:
         }
         selected->pad = pad;
         const auto& trim = gPadParameters[static_cast<size_t>(pad)];
+        float pitchRatio = trim.pitchRatio.load(std::memory_order_relaxed);
+        float volume = trim.volume.load(std::memory_order_relaxed);
+        float cutoff = trim.cutoffHz.load(std::memory_order_relaxed);
+        float resonance = trim.resonanceQ.load(std::memory_order_relaxed);
+        float trimStart = trim.trimStart.load(std::memory_order_relaxed);
+        float trimLength = trim.trimLength.load(std::memory_order_relaxed);
+        int lockMask = 0;
+        if (lockPattern >= 0 && lockPattern < kPatternCount && lockStep >= 0 && lockStep < kStepCount) {
+            const auto& lock = gParameterLocks[static_cast<size_t>(lockPattern)][static_cast<size_t>(pad)][static_cast<size_t>(lockStep)];
+            lockMask = lock.mask.load(std::memory_order_acquire);
+            if (lockMask & 1) pitchRatio = std::pow(2.0f, lock.pitch.load(std::memory_order_relaxed) / 12.0f);
+            if (lockMask & 2) volume = lock.volume.load(std::memory_order_relaxed);
+            if (lockMask & 4) cutoff = lock.cutoff.load(std::memory_order_relaxed);
+            if (lockMask & 8) resonance = lock.resonance.load(std::memory_order_relaxed);
+            if (lockMask & 16) trimStart = lock.trimStart.load(std::memory_order_relaxed);
+            if (lockMask & 32) trimLength = lock.trimLength.load(std::memory_order_relaxed);
+        }
+        selected->pitchLocked = (lockMask & 1) != 0;
+        selected->volumeLocked = (lockMask & 2) != 0;
+        selected->filterLocked = (lockMask & (4 | 8)) != 0;
+        selected->lockedPitchRatio = pitchRatio;
+        selected->lockedVolume = volume;
+        if (selected->filterLocked) {
+            const float safeCutoff = std::clamp(cutoff, 20.0f, outputRate_ * 0.45f);
+            const float safeQ = std::clamp(resonance, 0.5f, 10.0f);
+            const float g = std::tan(3.14159265358979323846f * safeCutoff / static_cast<float>(outputRate_));
+            const float k = 1.0f / safeQ;
+            const float a1 = 1.0f / (1.0f + g * (g + k));
+            selected->lockedFilterA1 = a1;
+            selected->lockedFilterA2 = g * a1;
+            selected->lockedFilterA3 = g * g * a1;
+        }
         const double sampleLength = static_cast<double>(samples_[static_cast<size_t>(pad)].data.size());
-        const double start = std::clamp(static_cast<double>(trim.trimStart.load(std::memory_order_relaxed)), 0.0, 0.99);
-        const double lengthFraction = std::clamp(static_cast<double>(trim.trimLength.load(std::memory_order_relaxed)), 0.01, 1.0);
+        const double start = std::clamp(static_cast<double>(trimStart), 0.0, 0.99);
+        const double lengthFraction = std::clamp(static_cast<double>(trimLength), 0.01, 1.0);
         const double regionStart = start * sampleLength;
         const double regionEnd = std::min(sampleLength, regionStart + lengthFraction * sampleLength);
         if (sliceIndex >= 0 && sliceCount > 0) {
@@ -677,6 +722,46 @@ Java_com_pd24gp_MainActivity_nativeGetPatternSteps(JNIEnv* env, jclass, jint pat
     jbooleanArray result = env->NewBooleanArray(kPadCount * kStepCount);
     if (result != nullptr) env->SetBooleanArrayRegion(result, 0, kPadCount * kStepCount, values);
     return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeSetStepParameterLock(JNIEnv*, jclass, jint pattern, jint pad, jint step, jint mask,
+        jfloat pitch, jfloat volume, jfloat cutoff, jfloat resonance, jfloat trimStart, jfloat trimLength) {
+    if (pattern < 0 || pattern >= kPatternCount || pad < 0 || pad >= kPadCount || step < 0 || step >= kStepCount) return;
+    auto& lock = gParameterLocks[static_cast<size_t>(pattern)][static_cast<size_t>(pad)][static_cast<size_t>(step)];
+    lock.pitch.store(std::clamp(pitch, -12.0f, 12.0f), std::memory_order_relaxed);
+    lock.volume.store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);
+    lock.cutoff.store(std::clamp(cutoff, 20.0f, 20000.0f), std::memory_order_relaxed);
+    lock.resonance.store(std::clamp(resonance, 0.5f, 10.0f), std::memory_order_relaxed);
+    lock.trimStart.store(std::clamp(trimStart, 0.0f, 0.99f), std::memory_order_relaxed);
+    lock.trimLength.store(std::clamp(trimLength, 0.01f, 1.0f), std::memory_order_relaxed);
+    lock.mask.store(mask & 63, std::memory_order_release);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_pd24gp_MainActivity_nativePatternHasParameterLocks(JNIEnv*, jclass, jint pattern) {
+    if (pattern < 0 || pattern >= kPatternCount) return JNI_FALSE;
+    for (int pad = 0; pad < kPadCount; ++pad)
+        for (int step = 0; step < kStepCount; ++step)
+            if (gParameterLocks[static_cast<size_t>(pattern)][static_cast<size_t>(pad)][static_cast<size_t>(step)].mask.load(std::memory_order_acquire) != 0)
+                return JNI_TRUE;
+    return JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeCopyParameterLocks(JNIEnv*, jclass, jint source, jint destination) {
+    if (source < 0 || source >= kPatternCount || destination < 0 || destination >= kPatternCount) return;
+    for (int pad = 0; pad < kPadCount; ++pad) for (int step = 0; step < kStepCount; ++step) {
+        const auto& from = gParameterLocks[static_cast<size_t>(source)][static_cast<size_t>(pad)][static_cast<size_t>(step)];
+        auto& to = gParameterLocks[static_cast<size_t>(destination)][static_cast<size_t>(pad)][static_cast<size_t>(step)];
+        to.pitch.store(from.pitch.load(std::memory_order_acquire), std::memory_order_relaxed);
+        to.volume.store(from.volume.load(std::memory_order_acquire), std::memory_order_relaxed);
+        to.cutoff.store(from.cutoff.load(std::memory_order_acquire), std::memory_order_relaxed);
+        to.resonance.store(from.resonance.load(std::memory_order_acquire), std::memory_order_relaxed);
+        to.trimStart.store(from.trimStart.load(std::memory_order_acquire), std::memory_order_relaxed);
+        to.trimLength.store(from.trimLength.load(std::memory_order_acquire), std::memory_order_relaxed);
+        to.mask.store(from.mask.load(std::memory_order_acquire), std::memory_order_release);
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL
