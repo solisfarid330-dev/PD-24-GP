@@ -1869,37 +1869,97 @@ class MainActivity : Activity() {
     // Original offline PCM buffers form the starter sample bank.
     private fun loadStarterBank() {
         nativeStop()
+
+        // Original, deterministic synthesized instrument bank. Eight melodic
+        // one-shots and eight distinct drum/percussion sounds; no external
+        // samples, network access, or random variation between resets.
+        val melodicHz = doubleArrayOf(55.0, 82.41, 110.0, 164.81, 220.0, 293.66, 440.0, 587.33)
         for (pad in 0 until 8) {
-            val frequency = 110.0 * Math.pow(2.0, pad / 2.0)
-            val data = FloatArray(SAMPLE_RATE / 2)
+            val duration = if (pad == 4 || pad == 7) 1.25 else 0.95
+            val data = FloatArray((SAMPLE_RATE * duration).toInt())
+            val frequency = melodicHz[pad]
             for (i in data.indices) {
                 val t = i.toDouble() / SAMPLE_RATE
-                val envelope = exp(-t * (3.0 + pad * 0.18))
-                val releaseFrames = SAMPLE_RATE * 30 / 1000
-                val release = if (i < data.size - releaseFrames) 1.0 else {
-                    val x = (data.size - 1 - i).toDouble() / releaseFrames
-                    x * x * (3.0 - 2.0 * x)
+                val phase = 2.0 * PI * frequency * t
+                val envelope = when (pad) {
+                    0 -> exp(-t * 3.8)
+                    1 -> exp(-t * 2.4)
+                    2 -> exp(-t * 4.8)
+                    3 -> exp(-t * 3.2)
+                    4 -> if (t < 0.08) (t / 0.08) else exp(-(t - 0.08) * 1.8)
+                    5 -> exp(-t * 3.0)
+                    6 -> exp(-t * 5.5)
+                    else -> exp(-t * 2.0)
                 }
-                data[i] = ((sin(2.0 * PI * frequency * t) + sin(2.0 * PI * frequency * 2.01 * t) * 0.22) * envelope * release * 0.72).toFloat()
+                val wave = when (pad) {
+                    0 -> sin(phase) * 0.78 + sin(phase * 0.5) * 0.22
+                    1 -> sin(phase) * 0.72 + sin(phase * 2.0) * 0.20 + sin(phase * 3.0) * 0.08
+                    2 -> sin(phase + sin(phase * 2.71) * 2.2) * 0.82
+                    3 -> sin(phase) * 0.62 + sin(phase * 2.01) * 0.25 + sin(phase * 4.08) * 0.13
+                    4 -> sin(phase) * 0.48 + sin(phase * 2.0) * 0.28 + sin(phase * 3.0) * 0.16 + sin(phase * 4.0) * 0.08
+                    5 -> Math.tanh((sin(phase) + sin(phase * 2.0) * 0.45 + sin(phase * 3.0) * 0.22) * 1.4)
+                    6 -> sin(phase) * 0.72 + sin(phase * 2.76) * 0.22 + sin(phase * 5.4) * 0.06
+                    else -> sin(phase + sin(phase * 1.997) * 1.15) * 0.76 + sin(phase * 2.0) * 0.24
+                }
+                val attack = if (pad == 4) 1.0 else (t / 0.004).coerceIn(0.0, 1.0)
+                val tail = if (t > duration - 0.035) {
+                    val x = ((duration - t) / 0.035).coerceIn(0.0, 1.0)
+                    x * x * (3.0 - 2.0 * x)
+                } else 1.0
+                data[i] = (wave * envelope * attack * tail * 0.72).coerceIn(-0.95, 0.95).toFloat()
             }
             loadedPads[pad] = nativeLoadSample(pad, data, SAMPLE_RATE)
         }
+
         for (pad in 8 until 16) {
-            val data = FloatArray(SAMPLE_RATE / 2)
-            var noise = 0.0
+            val drumIndex = pad - 8
+            val duration = if (drumIndex == 4 || drumIndex == 7) 0.62 else 0.48
+            val data = FloatArray((SAMPLE_RATE * duration).toInt())
+            var noiseState = 0x13579BDF xor (pad * 0x10203)
+            var previousNoise = 0.0
+            fun nextNoise(): Double {
+                noiseState = noiseState xor (noiseState shl 13)
+                noiseState = noiseState xor (noiseState ushr 17)
+                noiseState = noiseState xor (noiseState shl 5)
+                return ((noiseState ushr 8).toDouble() / 16777215.0) * 2.0 - 1.0
+            }
             for (i in data.indices) {
                 val t = i.toDouble() / SAMPLE_RATE
-                val decay = exp(-t * (9.0 + (pad - 8) * 7.0))
-                val value = if (pad < 10) sin(2.0 * PI * maxOf(35.0, 95.0 - 130.0 * t) * t) * decay else {
-                    noise = noise * 0.3 + (Math.random() * 2.0 - 1.0) * 0.7
-                    noise * decay
+                val n = nextNoise()
+                val highNoise = n - previousNoise * 0.92
+                previousNoise = n
+                val value = when (drumIndex) {
+                    0 -> {
+                        val phase = 2.0 * PI * (42.0 * t + 5.0 * (1.0 - exp(-24.0 * t)))
+                        sin(phase) * exp(-t * 7.5) + highNoise * exp(-t * 95.0) * 0.10
+                    }
+                    1 -> {
+                        val body = sin(2.0 * PI * 185.0 * t) * exp(-t * 17.0)
+                        body * 0.34 + highNoise * exp(-t * 13.0) * 0.72
+                    }
+                    2 -> {
+                        val burst = exp(-t * 34.0) + exp(-Math.abs(t - 0.014) * 260.0) * 0.75 +
+                                exp(-Math.abs(t - 0.029) * 300.0) * 0.52
+                        highNoise * burst * 0.72
+                    }
+                    3 -> highNoise * exp(-t * 72.0) * 0.82
+                    4 -> highNoise * exp(-t * 8.5) * 0.72
+                    5 -> {
+                        val phase = 2.0 * PI * (78.0 * t + 4.2 * (1.0 - exp(-18.0 * t)))
+                        sin(phase) * exp(-t * 8.0) * 0.82
+                    }
+                    6 -> (sin(2.0 * PI * 920.0 * t) * exp(-t * 42.0) * 0.55 +
+                            highNoise * exp(-t * 85.0) * 0.38)
+                    else -> {
+                        val pulse = 0.35 + 0.65 * (0.5 + 0.5 * sin(2.0 * PI * 13.0 * t))
+                        highNoise * exp(-t * 5.5) * pulse * 0.78
+                    }
                 }
-                val releaseFrames = SAMPLE_RATE * 30 / 1000
-                val release = if (i < data.size - releaseFrames) 1.0 else {
-                    val x = (data.size - 1 - i).toDouble() / releaseFrames
+                val tail = if (t > duration - 0.025) {
+                    val x = ((duration - t) / 0.025).coerceIn(0.0, 1.0)
                     x * x * (3.0 - 2.0 * x)
-                }
-                data[i] = (value * release * 0.65).toFloat()
+                } else 1.0
+                data[i] = (value * tail * 0.78).coerceIn(-0.95, 0.95).toFloat()
             }
             loadedPads[pad] = nativeLoadSample(pad, data, SAMPLE_RATE)
         }
