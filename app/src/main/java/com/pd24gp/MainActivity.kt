@@ -538,7 +538,7 @@ class MainActivity : Activity() {
                 addView(value, LinearLayout.LayoutParams(dp(58), dp(30)))
             }
         }
-        pitchSlider = SeekBar(this).apply { max = 48; progress = 24 }
+        pitchSlider = SeekBar(this).apply { max = 2400; progress = 1200 }
         pitchValue = TextView(this).apply {
             text = "+0.0 st"
             textSize = 10f
@@ -546,7 +546,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         }
-        volumeSlider = SeekBar(this).apply { max = 100; progress = 100 }
+        volumeSlider = SeekBar(this).apply { max = 1000; progress = 1000 }
         volumeValue = TextView(this).apply {
             text = "100%"
             textSize = 10f
@@ -558,20 +558,23 @@ class MainActivity : Activity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 if (filterMode) {
-                    val rawCutoff = 20.0 * Math.pow(1000.0, progress / 1000.0)
-                    val cutoff = (Math.round(rawCutoff / 10.0) * 10.0).toFloat().coerceIn(20f, 20000f)
+                    val anchors = floatArrayOf(100f, 200f, 500f, 1000f, 2000f, 5000f, 10000f, 20000f)
+                        .map { Math.round(Math.log(it / 20.0) / Math.log(1000.0) * 1000.0).toInt() }.toIntArray()
+                    val p = softSnapProgress(progress, anchors, 12)
+                    if (seekBar?.progress != p) seekBar?.progress = p
+                    val cutoff = (20.0 * Math.pow(1000.0, p / 1000.0)).toFloat().coerceIn(20f, 20000f)
                     padFilterCutoff[selectedPad] = cutoff
-                    val snappedProgress = Math.round(Math.log(cutoff / 20.0) / Math.log(1000.0) * 1000.0).toInt().coerceIn(0, 1000)
-                    if (seekBar?.progress != snappedProgress) seekBar?.progress = snappedProgress
                     pitchValue.text = formatCutoff(cutoff)
                     nativeSetPadFilter(selectedPad, cutoff, padFilterResonance[selectedPad])
                 } else if (trimMode) {
-                    padTrimStart[selectedPad] = (progress / 200f).coerceIn(0f, 0.99f)
+                    padTrimStart[selectedPad] = (progress / 1000f).coerceIn(0f, 0.99f)
                     pitchValue.text = String.format(Locale.US, "%.1f%%", padTrimStart[selectedPad] * 100f)
                     nativeSetPadTrim(selectedPad, padTrimStart[selectedPad], padTrimLength[selectedPad])
                 } else {
-                    padPitchSemitones[selectedPad] = -12f + progress * 0.5f
-                    pitchValue.text = String.format(Locale.US, "%+.1f st", padPitchSemitones[selectedPad])
+                    val p = softSnapProgress(progress, IntArray(25) { it * 100 }, 12)
+                    if (seekBar?.progress != p) seekBar?.progress = p
+                    padPitchSemitones[selectedPad] = -12f + p / 100f
+                    pitchValue.text = String.format(Locale.US, "%+.2f st", padPitchSemitones[selectedPad])
                     nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], padVolume[selectedPad] / 100f)
                 }
             }
@@ -582,21 +585,26 @@ class MainActivity : Activity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 if (filterMode) {
-                    val resonance = 0.5f + progress * 0.5f
+                    val anchors = (0..19).map { it * 50 }.plus(207).distinct().toIntArray()
+                    val p = softSnapProgress(progress, anchors, 6)
+                    if (seekBar?.progress != p) seekBar?.progress = p
+                    val resonance = 0.5f + p / 100f
                     padFilterResonance[selectedPad] = resonance
-                    volumeValue.text = String.format(Locale.US, "Q %.1f", resonance)
+                    volumeValue.text = String.format(Locale.US, "Q %.2f", resonance)
                     nativeSetPadFilter(selectedPad, padFilterCutoff[selectedPad], resonance)
                 } else if (trimMode) {
-                    // Trim length is 1.0%–100.0% in 0.5% steps; keep the thumb and value aligned.
-                    val snappedProgress = progress.coerceIn(2, 200)
-                    if (seekBar?.progress != snappedProgress) seekBar?.progress = snappedProgress
-                    padTrimLength[selectedPad] = snappedProgress / 200f
+                    val p = progress.coerceIn(10, 1000)
+                    if (seekBar?.progress != p) seekBar?.progress = p
+                    padTrimLength[selectedPad] = p / 1000f
                     volumeValue.text = String.format(Locale.US, "%.1f%%", padTrimLength[selectedPad] * 100f)
                     nativeSetPadTrim(selectedPad, padTrimStart[selectedPad], padTrimLength[selectedPad])
                 } else {
-                    padVolume[selectedPad] = progress
-                    volumeValue.text = "$progress%"
-                    nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], progress / 100f)
+                    val p = softSnapProgress(progress, IntArray(21) { it * 50 }, 12)
+                    if (seekBar?.progress != p) seekBar?.progress = p
+                    val volume = p / 10f
+                    padVolume[selectedPad] = volume.toInt()
+                    volumeValue.text = if (volume % 1f == 0f) "${volume.toInt()}%" else String.format(Locale.US, "%.1f%%", volume)
+                    nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], volume / 100f)
                 }
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
@@ -1275,10 +1283,14 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(4))
         }
-        val slider = SeekBar(this).apply { max = 45; progress = swingPercent }
+        val slider = SeekBar(this).apply { max = 450; progress = swingPercent * 10 }
         slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) valueLabel.text = "SWING • ${progress}%"
+                if (fromUser) {
+                    val p = softSnapProgress(progress, IntArray(10) { it * 50 }, 12)
+                    if (seekBar?.progress != p) seekBar?.progress = p
+                    valueLabel.text = "SWING • ${String.format(Locale.US, "%.1f", p / 10f)}%"
+                }
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
@@ -1294,7 +1306,7 @@ class MainActivity : Activity() {
             .setView(content)
             .setNegativeButton("CANCEL", null)
             .setPositiveButton("APPLY") { _, _ ->
-                swingPercent = slider.progress
+                swingPercent = Math.round(slider.progress / 10f).coerceIn(0, 45)
                 nativeSetSwing(swingPercent)
                 sampleStatus.text = "SWING • ${swingPercent}%"
                 scheduleProjectAutosave()
@@ -1639,30 +1651,29 @@ class MainActivity : Activity() {
         trimModeButton.setBackgroundColor(if (trimMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
         if (filterMode) {
             pitchSlider.max = 1000
-            volumeSlider.max = 19
+            volumeSlider.max = 950
             pitchSlider.progress = Math.round(Math.log(padFilterCutoff[selectedPad].coerceIn(20f, 20000f) / 20.0) / Math.log(1000.0) * 1000.0).toInt().coerceIn(0, 1000)
-            volumeSlider.progress = ((padFilterResonance[selectedPad] - 0.5f) * 2f).toInt().coerceIn(0, 19)
+            volumeSlider.progress = Math.round((padFilterResonance[selectedPad] - 0.5f) * 100f).toInt().coerceIn(0, 950)
             pitchValue.text = formatCutoff(padFilterCutoff[selectedPad])
             volumeValue.text = String.format(Locale.US, "Q %.1f", padFilterResonance[selectedPad])
             nativeSetPadFilter(selectedPad, padFilterCutoff[selectedPad], padFilterResonance[selectedPad])
             (pitchSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "A  CUTOFF" }
             (volumeSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "B  RESON." }
         } else if (trimMode) {
-            pitchSlider.max = 198
-            volumeSlider.max = 200
-            pitchSlider.progress = (padTrimStart[selectedPad] * 200f).toInt().coerceIn(0, 198)
-            volumeSlider.progress = (padTrimLength[selectedPad] * 200f).toInt().coerceIn(2, 200)
+            pitchSlider.max = 990
+            volumeSlider.max = 1000
+            pitchSlider.progress = (padTrimStart[selectedPad] * 1000f).toInt().coerceIn(0, 990)
+            volumeSlider.progress = (padTrimLength[selectedPad] * 1000f).toInt().coerceIn(10, 1000)
             pitchValue.text = String.format(Locale.US, "%.1f%%", padTrimStart[selectedPad] * 100f)
             volumeValue.text = String.format(Locale.US, "%.1f%%", padTrimLength[selectedPad] * 100f)
             nativeSetPadTrim(selectedPad, padTrimStart[selectedPad], padTrimLength[selectedPad])
             (pitchSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "A  START" }
             (volumeSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "B  LENGTH" }
         } else {
-            volumeSlider.max = 100
-            pitchSlider.max = 48
-            pitchSlider.progress = ((padPitchSemitones[selectedPad] + 12f) * 2f).toInt().coerceIn(0, 48)
-            volumeSlider.max = 100
-            volumeSlider.progress = padVolume[selectedPad]
+            pitchSlider.max = 2400
+            volumeSlider.max = 1000
+            pitchSlider.progress = Math.round((padPitchSemitones[selectedPad] + 12f) * 100f).toInt().coerceIn(0, 2400)
+            volumeSlider.progress = padVolume[selectedPad].coerceIn(0, 100) * 10
             pitchValue.text = String.format(Locale.US, "%+.1f st", padPitchSemitones[selectedPad])
             volumeValue.text = "${padVolume[selectedPad]}%"
             nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], padVolume[selectedPad] / 100f)
@@ -1676,6 +1687,11 @@ class MainActivity : Activity() {
     private fun formatCutoff(cutoff: Float): String = if (cutoff >= 1000f)
         String.format(Locale.US, "%.1f kHz", cutoff / 1000f)
     else String.format(Locale.US, "%.0f Hz", cutoff)
+
+    private fun softSnapProgress(progress: Int, anchors: IntArray, radius: Int): Int {
+        val nearest = anchors.minByOrNull { kotlin.math.abs(it - progress) } ?: return progress
+        return if (kotlin.math.abs(nearest - progress) <= radius) nearest else progress
+    }
 
     private fun refreshControlState() {
         soundControlButton.setBackgroundColor(
