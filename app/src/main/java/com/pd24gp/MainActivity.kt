@@ -168,6 +168,7 @@ class MainActivity : Activity() {
     private val autosaveFile by lazy { File(projectDirectory, "autosave.pd24") }
     private var currentProjectName = "Untitled"
     private var projectPersistenceReady = false
+    @Volatile private var audioDesired = true
     private var pendingExportSnapshot: ProjectSnapshot? = null
     private val projectAutosaveRunnable = Runnable { enqueueAutosave() }
 
@@ -645,8 +646,16 @@ class MainActivity : Activity() {
         }
         root.addView(audioStatus)
         val audioControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        startAudioButton = compactButton("START AUDIO") { val ok = nativeStart(); refreshAudioStatus(!ok) }
-        stopAudioButton = compactButton("STOP AUDIO") { nativeStop(); refreshAudioStatus() }
+        startAudioButton = compactButton("START AUDIO") {
+            audioDesired = true
+            val ok = nativeStart()
+            refreshAudioStatus(!ok)
+        }
+        stopAudioButton = compactButton("STOP AUDIO") {
+            audioDesired = false
+            nativeStop()
+            refreshAudioStatus()
+        }
         audioControls.addView(startAudioButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(3) })
         audioControls.addView(stopAudioButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(3) })
         root.addView(audioControls)
@@ -1115,6 +1124,11 @@ class MainActivity : Activity() {
 
     private val stepIndicatorUpdater = object : Runnable {
         override fun run() {
+            if (audioDesired && !activityDestroyed && !nativeIsRunning()) {
+                val restarted = nativeStart()
+                refreshAudioStatus(!restarted)
+                if (restarted) sampleStatus.text = "AUDIO ENGINE RECOVERED"
+            }
             if (sequencerPlaying) {
                 val activePattern = nativeGetActivePattern().coerceIn(0, 15)
                 if (activePattern != currentPattern) {
@@ -2189,12 +2203,21 @@ class MainActivity : Activity() {
         stopAudioButton.isEnabled = running
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (audioDesired && !activityDestroyed && !nativeIsRunning()) {
+            val restarted = nativeStart()
+            refreshAudioStatus(!restarted)
+        }
+    }
+
     override fun onPause() {
         if (projectPersistenceReady) scheduleProjectAutosave(0)
         super.onPause()
     }
 
     override fun onDestroy() {
+        audioDesired = false
         uiHandler.removeCallbacks(stepIndicatorUpdater)
         uiHandler.removeCallbacks(projectAutosaveRunnable)
         activityDestroyed = true
