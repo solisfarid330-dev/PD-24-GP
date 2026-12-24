@@ -8,8 +8,12 @@ This document captures the agreed engineering direction. Unverified details rema
 - Mix voices inside that stream rather than opening one Android stream per voice.
 - Kotlin owns Android UI and app-level lifecycle; C++ owns real-time audio.
 - JNI connects the two layers.
-- The audio callback must avoid file I/O, blocking operations, and unnecessary memory allocation.
+- The audio callback must avoid file I/O, blocking operations, mutex acquisition, and unnecessary memory allocation.
+- JNI control calls that access the shared Oboe stream or callback object synchronize through the stream mutex; the real-time callback never acquires that mutex.
+- The Activity tracks whether audio is desired. If the stream unexpectedly stops while the Activity is active or resumes, the UI lifecycle monitor attempts one normal stream restart. The explicit STOP AUDIO control disables automatic recovery until START AUDIO is requested.
 - UI animation and updates must not control audio timing.
+- Microphone capture has a bounded deadline, a cap on consecutive empty reads, and cancellation checks so a stalled input cannot hold the worker indefinitely.
+- The built-in starter bank is generated locally and deterministically: eight original melodic one-shots and eight distinct drum/percussion sounds. It requires no network access or third-party sample assets.
 
 ## Sampler model
 
@@ -61,6 +65,7 @@ A four-voice shared pool is a provisional hypothesis, not a confirmed hardware s
 - Audio import and microphone sampling are rejected before replacing a pad if the resulting project would exceed the shared limit. Existing samples on the target pad are excluded from the capacity calculation because replacement releases that sample.
 - Project import and save validation use the same duration-normalized accounting. Sample changes continue to trigger the existing project autosave.
 - The current implementation stores sample buffers in app memory and the autosaved project file; it does not yet maintain a separate sample-library browser or sample-file cache.
+- The factory starter bank is synthesized deterministically at reset/first launch. It is an original sound set, not a recording or emulation of the PO-33 factory samples.
 
 ## Local project persistence — first implementation
 
