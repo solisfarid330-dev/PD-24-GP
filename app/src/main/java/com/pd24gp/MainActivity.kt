@@ -1951,10 +1951,24 @@ class MainActivity : Activity() {
                     require(recorder.state == AudioRecord.STATE_INITIALIZED) { "Could not initialize microphone" }
                     recorder.startRecording()
                     var offset = 0
+                    var consecutiveEmptyReads = 0
+                    val captureDeadline = SystemClock.elapsedRealtime() + MIC_CAPTURE_SECONDS * 5000L
                     while (offset < pcm.size) {
+                        if (activityDestroyed || Thread.currentThread().isInterrupted) {
+                            throw InterruptedException("Microphone capture cancelled")
+                        }
+                        if (SystemClock.elapsedRealtime() > captureDeadline) {
+                            throw IllegalStateException("Microphone capture timed out")
+                        }
                         val count = recorder.read(pcm, offset, pcm.size - offset)
-                        if (count < 0) throw IllegalStateException("Microphone recording failed")
-                        if (count == 0) continue
+                        if (count < 0) throw IllegalStateException("Microphone recording failed: $count")
+                        if (count == 0) {
+                            consecutiveEmptyReads++
+                            if (consecutiveEmptyReads > 100) throw IllegalStateException("Microphone input stalled")
+                            Thread.sleep(5)
+                            continue
+                        }
+                        consecutiveEmptyReads = 0
                         offset += count
                     }
                 } finally {
@@ -1962,12 +1976,14 @@ class MainActivity : Activity() {
                     recorder.release()
                 }
                 val samples = FloatArray(pcm.size) { pcm[it] / 32768f }
-                runOnUiThread { micButton.isEnabled = true; showCapturedSample(samples) }
+                runOnUiThread { if (!activityDestroyed) { micButton.isEnabled = true; showCapturedSample(samples) } }
             } catch (error: Exception) {
                 runOnUiThread {
-                    micButton.isEnabled = true
-                    sampleStatus.text = "MICROPHONE SAMPLE FAILED"
-                    Toast.makeText(this, error.message ?: "Microphone capture failed", Toast.LENGTH_LONG).show()
+                    if (!activityDestroyed) {
+                        micButton.isEnabled = true
+                        sampleStatus.text = "MICROPHONE SAMPLE FAILED"
+                        Toast.makeText(this, error.message ?: "Microphone capture failed", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
@@ -2225,7 +2241,7 @@ class MainActivity : Activity() {
         nativeStopRecording()
         if (projectPersistenceReady) enqueueAutosave()
         nativeStop()
-        decoderExecutor.shutdown()
+        decoderExecutor.shutdownNow()
         projectExecutor.shutdown()
         recordingExecutor.shutdown()
         super.onDestroy()
