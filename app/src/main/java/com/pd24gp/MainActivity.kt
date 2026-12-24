@@ -1678,8 +1678,8 @@ class MainActivity : Activity() {
             volumeValue.text = if (padVolume[selectedPad] % 1f == 0f) "${padVolume[selectedPad].toInt()}%" else String.format(Locale.US, "%.1f%%", padVolume[selectedPad])
             nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], padVolume[selectedPad] / 100f)
             (pitchSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "A  PITCH" }
-            // Keep the Tone pitch slider mapped to -12..+12 semitones at 0.5-semitone steps.
-            pitchSlider.max = 48
+            // Keep the Tone pitch slider at 0.01-semitone resolution across -12..+12.
+            // The touch listener and soft-snap anchors use this 0..2400 scale.
             (volumeSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "B  VOLUME" }
         }
     }
