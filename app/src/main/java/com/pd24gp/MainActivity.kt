@@ -561,7 +561,7 @@ class MainActivity : Activity() {
                     val rawCutoff = 20.0 * Math.pow(1000.0, progress / 1000.0)
                     val cutoff = (Math.round(rawCutoff / 10.0) * 10.0).toFloat().coerceIn(20f, 20000f)
                     padFilterCutoff[selectedPad] = cutoff
-                    val snappedProgress = (Math.log(cutoff / 20.0) / Math.log(1000.0) * 1000.0).toInt().coerceIn(0, 1000)
+                    val snappedProgress = Math.round(Math.log(cutoff / 20.0) / Math.log(1000.0) * 1000.0).toInt().coerceIn(0, 1000)
                     if (seekBar?.progress != snappedProgress) seekBar?.progress = snappedProgress
                     pitchValue.text = formatCutoff(cutoff)
                     nativeSetPadFilter(selectedPad, cutoff, padFilterResonance[selectedPad])
@@ -587,7 +587,10 @@ class MainActivity : Activity() {
                     volumeValue.text = String.format(Locale.US, "Q %.1f", resonance)
                     nativeSetPadFilter(selectedPad, padFilterCutoff[selectedPad], resonance)
                 } else if (trimMode) {
-                    padTrimLength[selectedPad] = (progress / 200f).coerceIn(0.01f, 1f)
+                    // Trim length is 1.0%–100.0% in 0.5% steps; keep the thumb and value aligned.
+                    val snappedProgress = progress.coerceIn(2, 200)
+                    if (seekBar?.progress != snappedProgress) seekBar?.progress = snappedProgress
+                    padTrimLength[selectedPad] = snappedProgress / 200f
                     volumeValue.text = String.format(Locale.US, "%.1f%%", padTrimLength[selectedPad] * 100f)
                     nativeSetPadTrim(selectedPad, padTrimStart[selectedPad], padTrimLength[selectedPad])
                 } else {
@@ -1637,7 +1640,7 @@ class MainActivity : Activity() {
         if (filterMode) {
             pitchSlider.max = 1000
             volumeSlider.max = 19
-            pitchSlider.progress = (Math.log(padFilterCutoff[selectedPad].coerceIn(20f, 20000f) / 20.0) / Math.log(1000.0) * 1000.0).toInt().coerceIn(0, 1000)
+            pitchSlider.progress = Math.round(Math.log(padFilterCutoff[selectedPad].coerceIn(20f, 20000f) / 20.0) / Math.log(1000.0) * 1000.0).toInt().coerceIn(0, 1000)
             volumeSlider.progress = ((padFilterResonance[selectedPad] - 0.5f) * 2f).toInt().coerceIn(0, 19)
             pitchValue.text = formatCutoff(padFilterCutoff[selectedPad])
             volumeValue.text = String.format(Locale.US, "Q %.1f", padFilterResonance[selectedPad])
