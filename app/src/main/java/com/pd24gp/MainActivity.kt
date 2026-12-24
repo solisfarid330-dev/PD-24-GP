@@ -1664,7 +1664,8 @@ class MainActivity : Activity() {
             volumeValue.text = "${padVolume[selectedPad]}%"
             nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], padVolume[selectedPad] / 100f)
             (pitchSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "A  PITCH" }
-            pitchSlider.max = 1000
+            // Keep the Tone pitch slider mapped to -12..+12 semitones at 0.5-semitone steps.
+            pitchSlider.max = 48
             (volumeSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "B  VOLUME" }
         }
     }
