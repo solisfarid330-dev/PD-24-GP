@@ -55,7 +55,7 @@ class MainActivity : Activity() {
         private const val SAMPLE_RATE = 48000
         private const val MIC_CAPTURE_SECONDS = 2
         private const val PROJECT_MAGIC = 0x50443234
-        private const val PROJECT_VERSION = 3
+        private const val PROJECT_VERSION = 4
         private const val MAX_PROJECT_SAMPLE_FRAMES = SAMPLE_RATE * 40
         init { System.loadLibrary("pd24_audio") }
 
@@ -109,7 +109,7 @@ class MainActivity : Activity() {
     private lateinit var micButton: Button
     private val loadedPads = BooleanArray(16)
     private val padPitchSemitones = FloatArray(16)
-    private val padVolume = IntArray(16) { 100 }
+    private val padVolume = FloatArray(16) { 100f }
     private val padFilterCutoff = FloatArray(16) { 20000f }
     private val padFilterResonance = FloatArray(16) { 0.707f }
     private val padTrimStart = FloatArray(16) { 0f }
@@ -175,7 +175,7 @@ class MainActivity : Activity() {
     private data class ProjectSnapshot(
         val name: String, val tempo: Int, val selectedPad: Int, val currentPattern: Int,
         val retrigger: Boolean, val quantizeSteps: Int, val swingPercent: Int, val patternChain: IntArray,
-        val pitch: FloatArray, val volume: IntArray,
+        val pitch: FloatArray, val volume: FloatArray,
         val cutoff: FloatArray, val resonance: FloatArray, val trimStart: FloatArray,
         val trimLength: FloatArray, val steps: Array<Array<BooleanArray>>,
         val effects: Array<IntArray>, val locks: Array<Array<Array<StepParameterLock>>>, val samples: Array<FloatArray>, val sampleRates: IntArray
@@ -602,7 +602,7 @@ class MainActivity : Activity() {
                     val p = softSnapProgress(progress, IntArray(21) { it * 50 }, 12)
                     if (seekBar?.progress != p) seekBar?.progress = p
                     val volume = p / 10f
-                    padVolume[selectedPad] = volume.toInt()
+                    padVolume[selectedPad] = volume
                     volumeValue.text = if (volume % 1f == 0f) "${volume.toInt()}%" else String.format(Locale.US, "%.1f%%", volume)
                     nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], volume / 100f)
                 }
@@ -730,7 +730,7 @@ class MainActivity : Activity() {
         out.writeInt(snapshot.patternChain.size)
         snapshot.patternChain.forEach { out.writeInt(it) }
         for (pad in 0 until 16) {
-            out.writeFloat(snapshot.pitch[pad]); out.writeInt(snapshot.volume[pad])
+            out.writeFloat(snapshot.pitch[pad]); out.writeFloat(snapshot.volume[pad])
             out.writeFloat(snapshot.cutoff[pad]); out.writeFloat(snapshot.resonance[pad])
             out.writeFloat(snapshot.trimStart[pad]); out.writeFloat(snapshot.trimLength[pad])
         }
@@ -779,11 +779,11 @@ class MainActivity : Activity() {
         val swing = if (version >= 2) input.readInt().also { require(it in 0..45) } else 0
         val chainLength = if (version >= 2) input.readInt().also { require(it in 0..128) } else 0
         val chain = IntArray(chainLength) { input.readInt().also { value -> require(value in 0..15) } }
-        val pitch = FloatArray(16); val volume = IntArray(16); val cutoff = FloatArray(16)
+        val pitch = FloatArray(16); val volume = FloatArray(16); val cutoff = FloatArray(16)
         val resonance = FloatArray(16); val trimStart = FloatArray(16); val trimLength = FloatArray(16)
         for (pad in 0 until 16) {
             pitch[pad] = input.readFloat().also { require(it in -12f..12f) }
-            volume[pad] = input.readInt().also { require(it in 0..100) }
+            volume[pad] = (if (version >= 4) input.readFloat() else input.readInt().toFloat()).also { require(it in 0f..100f) }
             cutoff[pad] = input.readFloat().also { require(it in 20f..20000f) }
             resonance[pad] = input.readFloat().also { require(it in 0.5f..10f) }
             trimStart[pad] = input.readFloat().also { require(it in 0f..0.99f) }
@@ -1074,7 +1074,7 @@ class MainActivity : Activity() {
 
         for (pad in 0 until 16) {
             padPitchSemitones[pad] = 0f
-            padVolume[pad] = 100
+            padVolume[pad] = 100f
             padFilterCutoff[pad] = 20000f
             padFilterResonance[pad] = 0.707f
             padTrimStart[pad] = 0f
@@ -1673,9 +1673,9 @@ class MainActivity : Activity() {
             pitchSlider.max = 2400
             volumeSlider.max = 1000
             pitchSlider.progress = Math.round((padPitchSemitones[selectedPad] + 12f) * 100f).toInt().coerceIn(0, 2400)
-            volumeSlider.progress = padVolume[selectedPad].coerceIn(0, 100) * 10
+            volumeSlider.progress = Math.round(padVolume[selectedPad].coerceIn(0f, 100f) * 10f)
             pitchValue.text = String.format(Locale.US, "%+.1f st", padPitchSemitones[selectedPad])
-            volumeValue.text = "${padVolume[selectedPad]}%"
+            volumeValue.text = if (padVolume[selectedPad] % 1f == 0f) "${padVolume[selectedPad].toInt()}%" else String.format(Locale.US, "%.1f%%", padVolume[selectedPad])
             nativeSetPadTone(selectedPad, padPitchSemitones[selectedPad], padVolume[selectedPad] / 100f)
             (pitchSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "A  PITCH" }
             // Keep the Tone pitch slider mapped to -12..+12 semitones at 0.5-semitone steps.
