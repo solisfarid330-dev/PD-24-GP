@@ -175,8 +175,12 @@ public:
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream*, void* audioData, int32_t numFrames) override {
         auto* output = static_cast<float*>(audioData);
         std::fill(output, output + numFrames * 2, 0.0f);
+        // Enter the recording-reader guard before observing the active flag. This
+        // closes the stop/read race: a callback that observes recording=true is
+        // already counted, while callbacks entering after stop will observe false.
+        gRecordingCallbacksInFlight.fetch_add(1, std::memory_order_acq_rel);
         const bool captureOutput = gRecordingActive.load(std::memory_order_acquire);
-        if (captureOutput) gRecordingCallbacksInFlight.fetch_add(1, std::memory_order_acq_rel);
+        if (!captureOutput) gRecordingCallbacksInFlight.fetch_sub(1, std::memory_order_release);
         uint64_t recordWrite = gRecordWriteIndex.load(std::memory_order_relaxed);
 
         const int liveEffect = gPendingEffect.exchange(0, std::memory_order_acq_rel);
@@ -308,10 +312,19 @@ public:
                     rawSample += (sample.data[si] + (sample.data[sn] - sample.data[si]) * sf) * 0.42f;
                 }
 
-                // Short per-voice attack/release ramps prevent clicks when a voice
-                // starts or reaches the end of an arbitrary imported/recorded sample.
-                const double attackFrames = std::max(1.0, sample.sampleRate * 0.001);
-                const double releaseFrames = std::max(1.0, sample.sampleRate * 0.025);
+                const auto& padParameters = gPadParameters[static_cast<size_t>(voice.pad)];
+                const float padGain = voice.volumeLocked ? voice.lockedVolume : padParameters.volume.load(std::memory_order_relaxed);
+                float pitchRatio = voice.pitchLocked ? voice.lockedPitchRatio : padParameters.pitchRatio.load(std::memory_order_relaxed);
+                if (voice.effect == 7) pitchRatio *= 2.0f;
+                else if (voice.effect == 8) pitchRatio *= 0.5f;
+                else if (voice.effect == 11) pitchRatio *= 1.5f;
+                else if (voice.effect == 12) pitchRatio *= 2.5f;
+
+                // Express the envelope in output-time, accounting for playback-rate
+                // transposition. Without this scaling, high notes shorten the ramps
+                // and low notes lengthen them even though the intended times are fixed.
+                const double attackFrames = std::max(1.0, sample.sampleRate * 0.001 * pitchRatio);
+                const double releaseFrames = std::max(1.0, sample.sampleRate * 0.025 * pitchRatio);
                 const double remainingFrames = voice.reverse
                         ? voice.position - voice.startPosition : voice.endPosition - voice.position;
                 double envelope = 1.0;
@@ -325,13 +338,6 @@ public:
                     const double x = std::clamp(remainingFrames / releaseFrames, 0.0, 1.0);
                     envelope *= x * x * (3.0 - 2.0 * x);
                 }
-                const auto& padParameters = gPadParameters[static_cast<size_t>(voice.pad)];
-                const float padGain = voice.volumeLocked ? voice.lockedVolume : padParameters.volume.load(std::memory_order_relaxed);
-                float pitchRatio = voice.pitchLocked ? voice.lockedPitchRatio : padParameters.pitchRatio.load(std::memory_order_relaxed);
-                if (voice.effect == 7) pitchRatio *= 2.0f;
-                else if (voice.effect == 8) pitchRatio *= 0.5f;
-                else if (voice.effect == 11) pitchRatio *= 1.5f;
-                else if (voice.effect == 12) pitchRatio *= 2.5f;
                 const FilterCoefficients coefficients = voice.filterLocked
                         ? FilterCoefficients{voice.lockedFilterA1, voice.lockedFilterA2, voice.lockedFilterA3}
                         : filterCoefficients_[static_cast<size_t>(voice.pad)];
@@ -678,7 +684,6 @@ Java_com_pd24gp_MainActivity_nativeBeginRecording(JNIEnv*, jclass) {
     gRecordReadIndex.store(0, std::memory_order_relaxed);
     gRecordWriteIndex.store(0, std::memory_order_relaxed);
     gRecordingOverflow.store(false, std::memory_order_relaxed);
-    gRecordingCallbacksInFlight.store(0, std::memory_order_relaxed);
     gRecordingActive.store(true, std::memory_order_release);
     return JNI_TRUE;
 }
