@@ -343,6 +343,8 @@ class MainActivity : Activity() {
         val functionControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = instrumentSurface(panelBackground)
         }
         soundControlButton = Button(this).apply {
             text = "SOUND"; textSize = 11f; isAllCaps = false
@@ -412,7 +414,12 @@ class MainActivity : Activity() {
 
         root.addView(cockpitRule("PATTERN / TRANSPORT", "02"),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
-        val sequencerControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val sequencerControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(2), dp(3), dp(2))
+            background = instrumentSurface(panelBackground)
+        }
         fun sequencerButton(label: String, action: () -> Unit): Button = Button(this).apply {
             text = label; textSize = 10f; isAllCaps = false; minHeight = 0; minimumHeight = 0; minWidth = 0
             setPadding(dp(2), dp(2), dp(2), dp(2)); setOnClickListener { action() }
@@ -454,7 +461,12 @@ class MainActivity : Activity() {
         sequencerControls.addView(playControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2) })
         root.addView(sequencerControls, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32)))
 
-        val sequencerInfo = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val sequencerInfo = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(4), 0)
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
+        }
         patternReadout = TextView(this).apply {
             text = "PATTERN 01 / 16"; textSize = 10f; typeface = Typeface.MONOSPACE
             setTextColor(Color.WHITE); gravity = Gravity.CENTER_VERTICAL
@@ -479,7 +491,13 @@ class MainActivity : Activity() {
         })
         root.addView(cockpitRule("SOUND MATRIX  /  8 MELODIC + 8 DRUM", "03"),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
-        val padGrid = GridLayout(this).apply { columnCount = 4; rowCount = 4; useDefaultMargins = false }
+        val padGrid = GridLayout(this).apply {
+            columnCount = 4
+            rowCount = 4
+            useDefaultMargins = false
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
+        }
         for (index in 0 until 16) {
             val pad = Button(this).apply {
                 textSize = 17f; setTextColor(Color.WHITE)
@@ -647,6 +665,8 @@ class MainActivity : Activity() {
         modeHeader.addView(trimModeButton, LinearLayout.LayoutParams(dp(52), dp(28)).apply { rightMargin = dp(5) })
         modeHeader.addView(toneTitle, LinearLayout.LayoutParams(0, dp(20), 1f))
         tonePanel.addView(modeHeader, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)))
+        tonePanel.addView(View(this).apply { setBackgroundColor(instrumentEdge) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { bottomMargin = dp(2) })
 
         fun toneRow(label: String, slider: SeekBar, value: TextView): LinearLayout {
             return LinearLayout(this).apply {
@@ -741,16 +761,26 @@ class MainActivity : Activity() {
         })
 
         padStatus = TextView(this).apply {
-            text = "SELECTED PAD: 01"; textSize = 11f; setTextColor(Color.LTGRAY)
-            typeface = Typeface.MONOSPACE; setPadding(0, dp(2), 0, 0)
+            text = "SELECTED PAD: 01"
+            textSize = 9f
+            setTextColor(instrumentAmber)
+            typeface = Typeface.MONOSPACE
+            maxLines = 1
+            setPadding(dp(5), 0, dp(5), 0)
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
         }
         root.addView(cockpitRule("SYSTEM STATUS / SELECTED CHANNEL", "05"),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
         root.addView(padStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
         sampleStatus = TextView(this).apply {
-            text = "STARTER BANK: 8 MELODIC  /  8 DRUM"; textSize = 11f
-            setTextColor(Color.LTGRAY); typeface = Typeface.MONOSPACE
-            setPadding(0, dp(2), 0, dp(2))
+            text = "STARTER BANK: 8 MELODIC  /  8 DRUM"
+            textSize = 9f
+            setTextColor(instrumentMuted)
+            typeface = Typeface.MONOSPACE
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(5), 0, dp(5), 0)
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
         }
         root.addView(sampleStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
         root.addView(cockpitRule("SAMPLE MANAGEMENT / AUDIO", "06"),
@@ -781,9 +811,13 @@ class MainActivity : Activity() {
         root.addView(sampleActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)))
 
         audioStatus = TextView(this).apply {
-            text = "AUDIO: CHECKING…"; textSize = 10f; setTextColor(Color.LTGRAY)
-            typeface = Typeface.MONOSPACE; gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(2), 0, dp(2))
+            text = "AUDIO: CHECKING…"
+            textSize = 9f
+            setTextColor(instrumentTeal)
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), 0, dp(5), 0)
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
         }
         root.addView(audioStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22)))
         val audioControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -1766,7 +1800,7 @@ class MainActivity : Activity() {
                     background = instrumentSurface(if (index == lastTriggeredSlice) instrumentAmber else buttonBackground)
                 } else if (sequencerEditMode && !sequencerPlaying) {
                     val hasLock = stepParameterLocks[currentPattern][selectedPad][index].mask != 0
-                    text = (index + 1).toString().padStart(2, '0') + if (hasLock) " *" else ""
+                    text = (index + 1).toString().padStart(2, '0') + if (hasLock) "  *" else ""
                     val isActiveStep = patternSteps[currentPattern][selectedPad][index]
                     val isPlayhead = sequencerPlaying && nativeGetCurrentStep() == index
                     val stepColor = when {
@@ -1777,7 +1811,7 @@ class MainActivity : Activity() {
                     }
                     background = instrumentSurface(stepColor)
                 } else {
-                    text = (index + 1).toString().padStart(2, '0') + if (index < 8) " M" else " D"
+                    text = (index + 1).toString().padStart(2, '0') + "\n" + if (index < 8) "MEL" else "DRM"
                     val padColor = when {
                         index == selectedPad -> instrumentAmber
                         index < 8 -> Color.rgb(30, 48, 49)
