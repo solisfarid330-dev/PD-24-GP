@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
@@ -19,6 +20,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.content.pm.PackageManager
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
@@ -184,18 +186,52 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    // Instrument-face palette: charcoal panels, warm silkscreen, restrained amber and teal.
+    private val deckBackground = Color.rgb(13, 17, 19)
+    private val panelBackground = Color.rgb(24, 31, 34)
+    private val buttonBackground = Color.rgb(34, 43, 46)
+    private val instrumentEdge = Color.rgb(73, 88, 90)
+    private val instrumentInk = Color.rgb(229, 232, 225)
+    private val instrumentMuted = Color.rgb(151, 164, 160)
+    private val instrumentAmber = Color.rgb(222, 169, 83)
+    private val instrumentTeal = Color.rgb(91, 151, 143)
+
+    private fun instrumentSurface(fill: Int, stroke: Int = instrumentEdge): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(fill)
+            setStroke(dp(1), stroke)
+            cornerRadius = dp(4).toFloat()
+        }
+
+    private fun setInstrumentButton(button: Button, active: Boolean = false, activeColor: Int = instrumentAmber) {
+        button.background = instrumentSurface(if (active) activeColor else buttonBackground,
+            if (active) activeColor else instrumentEdge)
+        button.setTextColor(if (active) deckBackground else instrumentInk)
+        button.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        button.letterSpacing = 0.055f
+    }
+
+    private fun styleInstrumentTree(view: View) {
+        if (view is Button) setInstrumentButton(view)
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) styleInstrumentTree(view.getChildAt(i))
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         nativeSetLiveRecording(false, quantizeSteps)
         nativeSetSwing(swingPercent)
         nativeSetPatternChain(patternChain)
-        window.statusBarColor = Color.rgb(18, 18, 18)
-        window.navigationBarColor = Color.rgb(18, 18, 18)
-        window.decorView.setBackgroundColor(Color.rgb(18, 18, 18))
+        window.statusBarColor = deckBackground
+        window.navigationBarColor = deckBackground
+        window.decorView.setBackgroundColor(deckBackground)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            setBackgroundColor(deckBackground)
         }
         root.addView(TextView(this).apply {
             text = "PD-24 GP"; textSize = 20f; setTextColor(Color.WHITE)
@@ -223,7 +259,7 @@ class MainActivity : Activity() {
         root.addView(TextView(this).apply {
             text = "SAMPLE DECK"; gravity = Gravity.CENTER; textSize = 14f
             typeface = Typeface.MONOSPACE; setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(35, 35, 35))
+            background = instrumentSurface(panelBackground)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
                 .apply { bottomMargin = dp(8) }
         })
@@ -494,7 +530,7 @@ class MainActivity : Activity() {
         val tonePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(3), dp(6), dp(3))
-            setBackgroundColor(Color.rgb(29, 29, 29))
+            background = instrumentSurface(panelBackground)
         }
         val modeHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         toneModeButton = Button(this).apply {
@@ -674,6 +710,7 @@ class MainActivity : Activity() {
         audioControls.addView(stopAudioButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(3) })
         root.addView(audioControls)
         setContentView(root)
+        styleInstrumentTree(root)
 
         val restored = try {
             if (autosaveFile.exists()) {
@@ -1631,23 +1668,27 @@ class MainActivity : Activity() {
             padButtons[index]?.apply {
                 if (sliceMode) {
                     text = "SL " + (index + 1).toString().padStart(2, '0')
-                    setBackgroundColor(if (index == lastTriggeredSlice) Color.rgb(105, 125, 140) else Color.rgb(48, 48, 48))
+                    background = instrumentSurface(if (index == lastTriggeredSlice) instrumentAmber else buttonBackground)
                 } else if (sequencerEditMode && !sequencerPlaying) {
                     val hasLock = stepParameterLocks[currentPattern][selectedPad][index].mask != 0
                     text = (index + 1).toString().padStart(2, '0') + if (hasLock) " *" else ""
                     val isActiveStep = patternSteps[currentPattern][selectedPad][index]
                     val isPlayhead = sequencerPlaying && nativeGetCurrentStep() == index
-                    setBackgroundColor(
-                        when {
-                            isPlayhead && isActiveStep -> Color.rgb(210, 210, 210)
-                            isPlayhead -> Color.rgb(95, 125, 145)
-                            isActiveStep -> Color.rgb(115, 115, 115)
-                            else -> Color.rgb(48, 48, 48)
-                        }
-                    )
+                    val stepColor = when {
+                        isPlayhead && isActiveStep -> instrumentAmber
+                        isPlayhead -> instrumentTeal
+                        isActiveStep -> Color.rgb(91, 105, 91)
+                        else -> buttonBackground
+                    }
+                    background = instrumentSurface(stepColor)
                 } else {
                     text = (index + 1).toString().padStart(2, '0') + if (index < 8) " M" else " D"
-                    setBackgroundColor(if (index == selectedPad) Color.rgb(82, 82, 82) else Color.rgb(48, 48, 48))
+                    val padColor = when {
+                        index == selectedPad -> instrumentAmber
+                        index < 8 -> Color.rgb(30, 48, 49)
+                        else -> Color.rgb(35, 43, 49)
+                    }
+                    background = instrumentSurface(padColor)
                 }
             }
         }
@@ -1656,9 +1697,9 @@ class MainActivity : Activity() {
     private fun refreshToneControls() {
         val modeName = when { filterMode -> "FILTER"; trimMode -> "TRIM"; else -> "TONE" }
         toneTitle.text = "$modeName  /  SOUND ${String.format(Locale.US, "%02d", selectedPad + 1)}"
-        toneModeButton.setBackgroundColor(if (!filterMode && !trimMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
-        filterModeButton.setBackgroundColor(if (filterMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
-        trimModeButton.setBackgroundColor(if (trimMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
+        setInstrumentButton(toneModeButton, !filterMode && !trimMode)
+        setInstrumentButton(filterModeButton, filterMode, instrumentTeal)
+        setInstrumentButton(trimModeButton, trimMode, instrumentAmber)
         if (filterMode) {
             pitchSlider.max = 1000
             volumeSlider.max = 950
@@ -1704,22 +1745,18 @@ class MainActivity : Activity() {
     }
 
     private fun refreshControlState() {
-        soundControlButton.setBackgroundColor(
-            if (armedControl == "SOUND") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48)
-        )
-        recordControlButton.setBackgroundColor(
-            if (armedControl == "RECORD") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48)
-        )
-        fxControlButton.setBackgroundColor(if (armedControl == "FX") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        setInstrumentButton(soundControlButton, armedControl == "SOUND", instrumentTeal)
+        setInstrumentButton(recordControlButton, armedControl == "RECORD", instrumentAmber)
+        setInstrumentButton(fxControlButton, armedControl == "FX", instrumentAmber)
         sliceControlButton.text = if (sliceMode) "EXIT SLICE" else "SLICE"
-        sliceControlButton.setBackgroundColor(if (sliceMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
+        setInstrumentButton(sliceControlButton, sliceMode, instrumentTeal)
         sliceControlButton.isEnabled = sliceMode || selectedPad >= 8
         sliceControlButton.alpha = if (sliceControlButton.isEnabled) 1f else 0.45f
-        patternControlButton.setBackgroundColor(if (armedControl == "PATTERN") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
-        copyControlButton.setBackgroundColor(if (armedControl == "COPY_PATTERN") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
-        writeControlButton.setBackgroundColor(if (sequencerEditMode) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        setInstrumentButton(patternControlButton, armedControl == "PATTERN", instrumentTeal)
+        setInstrumentButton(copyControlButton, armedControl == "COPY_PATTERN", instrumentTeal)
+        setInstrumentButton(writeControlButton, sequencerEditMode, instrumentAmber)
         playControlButton.text = if (sequencerPlaying) "STOP" else "PLAY"
-        playControlButton.setBackgroundColor(if (sequencerPlaying) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        setInstrumentButton(playControlButton, sequencerPlaying, instrumentAmber)
         if (armedControl == "FX") sampleStatus.text = "FX SELECT: TAP A NUMBERED PAD"
         if (armedControl == "SOUND") sampleStatus.text = "SOUND SELECT: TAP A PAD"
         if (armedControl == "RECORD") sampleStatus.text = "RECORD: TAP A PAD TO SAMPLE"
