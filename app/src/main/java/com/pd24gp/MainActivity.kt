@@ -269,33 +269,6 @@ class MainActivity : Activity() {
             setPadding(dp(9), dp(7), dp(9), dp(7))
             setBackgroundColor(deckBackground)
         }
-        val masthead = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(1), dp(4), dp(1))
-        }
-        masthead.addView(TextView(this).apply {
-            text = "PD-24"
-            textSize = 21f
-            setTextColor(instrumentInk)
-            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-            letterSpacing = 0.10f
-        })
-        masthead.addView(TextView(this).apply {
-            text = "  /  GP"
-            textSize = 15f
-            setTextColor(instrumentAmber)
-            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-            letterSpacing = 0.12f
-        })
-        masthead.addView(TextView(this).apply {
-            text = "  PORTABLE SAMPLING SYSTEM"
-            textSize = 8f
-            setTextColor(instrumentMuted)
-            typeface = Typeface.MONOSPACE
-            letterSpacing = 0.08f
-        }, LinearLayout.LayoutParams(0, dp(28), 1f))
-        root.addView(masthead, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)))
         val topActions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
