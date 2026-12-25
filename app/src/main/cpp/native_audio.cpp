@@ -83,6 +83,9 @@ struct Voice {
     bool active = false;
     float filterIc1 = 0.0f;
     float filterIc2 = 0.0f;
+    float filterA1 = 1.0f;
+    float filterA2 = 0.0f;
+    float filterA3 = 0.0f;
     bool pitchLocked = false;
     bool volumeLocked = false;
     bool filterLocked = false;
@@ -338,12 +341,18 @@ public:
                     const double x = std::clamp(remainingFrames / releaseFrames, 0.0, 1.0);
                     envelope *= x * x * (3.0 - 2.0 * x);
                 }
-                const FilterCoefficients coefficients = voice.filterLocked
+                const FilterCoefficients targetCoefficients = voice.filterLocked
                         ? FilterCoefficients{voice.lockedFilterA1, voice.lockedFilterA2, voice.lockedFilterA3}
                         : filterCoefficients_[static_cast<size_t>(voice.pad)];
+                // Smooth live cutoff/resonance changes over a few milliseconds to
+                // avoid zippering while keeping step-locked filter values fixed.
+                constexpr float kFilterCoefficientSmoothing = 0.0025f;
+                voice.filterA1 += (targetCoefficients.a1 - voice.filterA1) * kFilterCoefficientSmoothing;
+                voice.filterA2 += (targetCoefficients.a2 - voice.filterA2) * kFilterCoefficientSmoothing;
+                voice.filterA3 += (targetCoefficients.a3 - voice.filterA3) * kFilterCoefficientSmoothing;
                 const float v3 = rawSample - voice.filterIc2;
-                const float v1 = coefficients.a1 * voice.filterIc1 + coefficients.a2 * v3;
-                const float v2 = voice.filterIc2 + coefficients.a2 * voice.filterIc1 + coefficients.a3 * v3;
+                const float v1 = voice.filterA1 * voice.filterIc1 + voice.filterA2 * v3;
+                const float v2 = voice.filterIc2 + voice.filterA2 * voice.filterIc1 + voice.filterA3 * v3;
                 voice.filterIc1 = 2.0f * v1 - voice.filterIc1;
                 voice.filterIc2 = 2.0f * v2 - voice.filterIc2;
                 mixed += v2 * static_cast<float>(envelope) * padGain;
@@ -460,6 +469,12 @@ private:
         selected->pitchLocked = (lockMask & 1) != 0;
         selected->volumeLocked = (lockMask & 2) != 0;
         selected->filterLocked = (lockMask & (4 | 8)) != 0;
+        const FilterCoefficients initialFilterCoefficients = selected->filterLocked
+                ? FilterCoefficients{selected->lockedFilterA1, selected->lockedFilterA2, selected->lockedFilterA3}
+                : filterCoefficients_[static_cast<size_t>(pad)];
+        selected->filterA1 = initialFilterCoefficients.a1;
+        selected->filterA2 = initialFilterCoefficients.a2;
+        selected->filterA3 = initialFilterCoefficients.a3;
         selected->lockedPitchRatio = pitchRatio;
         selected->lockedVolume = volume;
         if (selected->filterLocked) {
