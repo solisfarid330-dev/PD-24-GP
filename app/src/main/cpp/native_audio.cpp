@@ -710,7 +710,7 @@ Java_com_pd24gp_MainActivity_nativeBeginRecording(JNIEnv*, jclass) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeStopRecording(JNIEnv*, jclass) {
-    gRecordingActive.store(false, std::memory_order_release);
+    gRecordingActive.store(false, std::memory_order_seq_cst);
 }
 
 extern "C" JNIEXPORT jint JNICALL
