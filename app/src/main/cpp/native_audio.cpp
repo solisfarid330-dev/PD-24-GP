@@ -112,6 +112,9 @@ public:
         limiterGain_ = 1.0f;
         delayLine_.fill(0.0f);
         delayWriteIndex_ = 0;
+        limiterFrameIndex_ = 0;
+        peakDequeHead_ = 0;
+        peakDequeCount_ = 0;
     }
 
     void triggerPad(int pad) {
@@ -240,6 +243,7 @@ public:
             }
         }
 
+        const int lookaheadFrames = std::max(1, std::min(512, outputRate_ / 200));
         for (int32_t frame = 0; frame < numFrames; ++frame) {
             if (sequencerActive && framesUntilNextStep_ <= 0.0) {
                 const int activePattern = gActivePattern.load(std::memory_order_acquire);
@@ -349,12 +353,29 @@ public:
 
             // A short fixed look-ahead lets the limiter react before a transient
             // reaches the output, avoiding the crunchy overshoot of a reactive clamp.
-            const int lookaheadFrames = std::max(1, std::min(512, outputRate_ / 200));
             delayLine_[static_cast<size_t>(delayWriteIndex_)] = mixed;
-            float peak = 0.0f;
-            for (int i = 0; i < lookaheadFrames; ++i) {
-                peak = std::max(peak, std::abs(delayLine_[static_cast<size_t>(i)]));
+
+            // Maintain the peak of the look-ahead window with a monotonic deque.
+            // This preserves the same window as the former full-buffer scan while
+            // reducing peak detection from O(lookaheadFrames) to amortized O(1).
+            const uint64_t limiterFrame = limiterFrameIndex_++;
+            while (peakDequeCount_ > 0) {
+                const PeakEntry& oldest = peakDeque_[static_cast<size_t>(peakDequeHead_)];
+                if (limiterFrame - oldest.frame < static_cast<uint64_t>(lookaheadFrames)) break;
+                peakDequeHead_ = (peakDequeHead_ + 1) % static_cast<int>(peakDeque_.size());
+                --peakDequeCount_;
             }
+            const float currentMagnitude = std::abs(mixed);
+            while (peakDequeCount_ > 0) {
+                const int backIndex = (peakDequeHead_ + peakDequeCount_ - 1) % static_cast<int>(peakDeque_.size());
+                if (peakDeque_[static_cast<size_t>(backIndex)].magnitude > currentMagnitude) break;
+                --peakDequeCount_;
+            }
+            const int insertIndex = (peakDequeHead_ + peakDequeCount_) % static_cast<int>(peakDeque_.size());
+            peakDeque_[static_cast<size_t>(insertIndex)] = PeakEntry{limiterFrame, currentMagnitude};
+            ++peakDequeCount_;
+            const float peak = peakDequeCount_ > 0
+                    ? peakDeque_[static_cast<size_t>(peakDequeHead_)].magnitude : 0.0f;
             const float targetGain = peak > kLimiterThreshold ? kLimiterThreshold / peak : 1.0f;
             if (targetGain < limiterGain_) limiterGain_ = targetGain;
             else limiterGain_ += (targetGain - limiterGain_) * kLimiterRelease;
@@ -386,6 +407,7 @@ public:
 
 private:
     struct FilterCoefficients { float a1 = 1.0f; float a2 = 0.0f; float a3 = 0.0f; };
+    struct PeakEntry { uint64_t frame = 0; float magnitude = 0.0f; };
 
     void startVoice(int pad, int sliceIndex = -1, int sliceCount = 1, int lockPattern = -1, int lockStep = -1) {
         if (pad < 0 || pad >= kPadCount || samples_[static_cast<size_t>(pad)].data.empty()) return;
@@ -501,6 +523,10 @@ private:
     float limiterGain_ = 1.0f;
     std::array<float, 512> delayLine_{};
     int delayWriteIndex_ = 0;
+    std::array<PeakEntry, 512> peakDeque_{};
+    int peakDequeHead_ = 0;
+    int peakDequeCount_ = 0;
+    uint64_t limiterFrameIndex_ = 0;
 };
 
 std::array<Sample, kPadCount> gSamples{};
