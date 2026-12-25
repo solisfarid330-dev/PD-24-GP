@@ -225,6 +225,7 @@ class MainActivity : Activity() {
         private var smoothedLevel = 0f
         private var lastFrame = 0L
         private var spriteSheet: Bitmap? = null
+        private var carSprites: Array<Bitmap>? = null
         private var previousLevel = 0f
         private val bg = Color.rgb(4, 8, 10)
         private val palettes = arrayOf(
@@ -241,7 +242,17 @@ class MainActivity : Activity() {
                 val encoded = context.assets.open("gp24_cars.b64").bufferedReader().use { it.readText() }
                 val bytes = Base64.decode(encoded, Base64.DEFAULT)
                 spriteSheet = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            } catch (_: Exception) { spriteSheet = null }
+                val sheet = spriteSheet ?: throw IllegalStateException("Car sprite sheet could not be decoded")
+                require(sheet.width >= 640 && sheet.height >= 57) { "Car sprite sheet has unexpected dimensions" }
+                // Split the packed artwork into four independent bitmaps. Rendering now
+                // selects one complete car image, rather than drawing any legacy vector car.
+                carSprites = Array(4) { index ->
+                    Bitmap.createBitmap(sheet, index * 160, 0, 160, 57)
+                }
+            } catch (_: Exception) {
+                spriteSheet = null
+                carSprites = null
+            }
         }
 
         override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
@@ -350,7 +361,7 @@ class MainActivity : Activity() {
                     line(canvas, 8f, 16f, split - 5f, 16f, warm, 1f)
                 }
             }
-            drawFormulaCar(canvas, 7f, h * 0.20f, split - 12f, h * 0.72f, accent, warm, ink, panel)
+            drawSpriteCar(canvas, 7f, h * 0.20f, split - 12f, h * 0.72f, warm)
             text(canvas, arrayOf("2022–26  /  GROUND EFFECT", "2000–05  /  V10", "1980s  /  TURBO", "1958–63  /  CLASSIC")[era],
                 split * 0.5f, h - 5f, 6f, ink, false, Paint.Align.CENTER)
 
@@ -424,41 +435,61 @@ class MainActivity : Activity() {
             }
         }
 
-        private fun drawFormulaCar(canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
-                                   accent: Int, warm: Int, ink: Int, dark: Int) {
-            val sheet = spriteSheet
-            val src = Rect(era * 160, 0, (era + 1) * 160, 57)
+        private fun drawSpriteCar(canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
+                                  wheelAccent: Int) {
+            val sprites = carSprites
             val t = SystemClock.elapsedRealtime() / 1000f
             val passPhase = (t % 8.5f) / 2.8f
-            if (sheet != null && passPhase < 1f) {
-                val rival = Rect(((era + 1) % 4) * 160, 0, (((era + 1) % 4) + 1) * 160, 57)
-                val pw = width * 0.48f
-                val px = left - width * 0.30f + width * 1.20f * passPhase
-                val py = top + height * 0.58f + kotlin.math.sin(t * 4f) * 1.5f
-                p.reset(); p.isAntiAlias = true; p.alpha = 150; p.filterBitmap = true
-                canvas.drawBitmap(sheet, rival, RectF(px, py, px + pw, py + pw * 0.36f), p)
+
+            // Traffic uses a different era sprite and remains behind the selected car.
+            if (sprites != null && passPhase < 1f) {
+                val rivalIndex = (era + 1) % sprites.size
+                val rival = sprites[rivalIndex]
+                val rivalW = width * 0.46f
+                val rivalH = rivalW * rival.height / rival.width
+                val rivalX = left - width * 0.28f + width * 1.18f * passPhase
+                val rivalY = top + height * 0.59f + kotlin.math.sin(t * 4f) * 1.5f
+                p.reset()
+                p.isAntiAlias = true
+                p.alpha = 155
+                p.filterBitmap = true
+                canvas.drawBitmap(rival, null, RectF(rivalX, rivalY, rivalX + rivalW, rivalY + rivalH), p)
             }
-            if (sheet == null) {
-                text(canvas, "GP 24", left + width * 0.5f, top + height * 0.55f, 18f, accent, true, Paint.Align.CENTER)
+
+            if (sprites == null || sprites.size != 4) {
+                // Fail visibly rather than silently reverting to the old drawn car.
+                text(canvas, "CAR SPRITES NOT LOADED", left + width * 0.5f,
+                    top + height * 0.55f, 8f, wheelAccent, true, Paint.Align.CENTER)
                 return
             }
-            val carW = minOf(width * 0.98f, height * 2.65f)
-            val carH = carW * 0.36f
+
+            val car = sprites[era]
+            val carW = minOf(width * 0.99f, height * 2.65f)
+            val carH = carW * car.height / car.width
             val brake = (previousLevel - smoothedLevel).coerceIn(0f, 0.32f)
             val bounce = -smoothedLevel * 2.2f + brake * 5f
             val turn = kotlin.math.sin(t * 0.72f) * 1.1f
             val x = left + (width - carW) * 0.5f
             val y = top + (height - carH) * 0.52f + bounce
+
             canvas.save()
             canvas.rotate(turn, x + carW * 0.5f, y + carH * 0.72f)
-            p.reset(); p.isAntiAlias = true; p.filterBitmap = true
-            canvas.drawBitmap(sheet, src, RectF(x, y, x + carW, y + carH), p)
+            p.reset()
+            p.isAntiAlias = true
+            p.filterBitmap = true
+            p.alpha = 255
+            canvas.drawBitmap(car, null, RectF(x, y, x + carW, y + carH), p)
+
+            // Animated hub detail sits directly over the wheels in the supplied artwork.
             val wheelY = y + carH * 0.69f
             val wheelRadius = carH * 0.115f
             val spin = t * (3.0f + bpm / 28f + smoothedLevel * 9f)
             for (wheelX in floatArrayOf(x + carW * 0.145f, x + carW * 0.855f)) {
-                p.reset(); p.isAntiAlias = true; p.color = Color.rgb(178, 184, 181)
-                p.style = Paint.Style.STROKE; p.strokeWidth = maxOf(0.65f, carH * 0.018f)
+                p.reset()
+                p.isAntiAlias = true
+                p.color = Color.rgb(178, 184, 181)
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = maxOf(0.65f, carH * 0.018f)
                 canvas.drawCircle(wheelX, wheelY, wheelRadius, p)
                 for (spoke in 0..4) {
                     val a = spin + spoke * (2f * PI.toFloat() / 5f)
@@ -467,7 +498,7 @@ class MainActivity : Activity() {
                         wheelY + kotlin.math.sin(a) * wheelRadius * 0.78f,
                         Color.rgb(205, 209, 204), maxOf(0.55f, carH * 0.012f))
                 }
-                circle(canvas, wheelX, wheelY, wheelRadius * 0.20f, warm)
+                circle(canvas, wheelX, wheelY, wheelRadius * 0.20f, wheelAccent)
             }
             canvas.restore()
             previousLevel = smoothedLevel
