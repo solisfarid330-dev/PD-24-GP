@@ -247,7 +247,12 @@ class MainActivity : Activity() {
                 // Split the packed artwork into four independent bitmaps. Rendering now
                 // selects one complete car image, rather than drawing any legacy vector car.
                 carSprites = Array(4) { index ->
-                    Bitmap.createBitmap(sheet, index * 160, 0, 160, 57)
+                    val nativeSprite = Bitmap.createBitmap(sheet, index * 160, 0, 160, 57)
+                    // Preserve the approved silhouettes while giving Android a larger,
+                    // filtered source bitmap for clean display on high-density screens.
+                    Bitmap.createScaledBitmap(nativeSprite, 640, 228, true).also {
+                        if (it !== nativeSprite) nativeSprite.recycle()
+                    }
                 }
             } catch (_: Exception) {
                 spriteSheet = null
@@ -480,26 +485,8 @@ class MainActivity : Activity() {
             p.alpha = 255
             canvas.drawBitmap(car, null, RectF(x, y, x + carW, y + carH), p)
 
-            // Animated hub detail sits directly over the wheels in the supplied artwork.
-            val wheelY = y + carH * 0.69f
-            val wheelRadius = carH * 0.115f
-            val spin = t * (3.0f + bpm / 28f + smoothedLevel * 9f)
-            for (wheelX in floatArrayOf(x + carW * 0.145f, x + carW * 0.855f)) {
-                p.reset()
-                p.isAntiAlias = true
-                p.color = Color.rgb(178, 184, 181)
-                p.style = Paint.Style.STROKE
-                p.strokeWidth = maxOf(0.65f, carH * 0.018f)
-                canvas.drawCircle(wheelX, wheelY, wheelRadius, p)
-                for (spoke in 0..4) {
-                    val a = spin + spoke * (2f * PI.toFloat() / 5f)
-                    line(canvas, wheelX, wheelY,
-                        wheelX + kotlin.math.cos(a) * wheelRadius * 0.78f,
-                        wheelY + kotlin.math.sin(a) * wheelRadius * 0.78f,
-                        Color.rgb(205, 209, 204), maxOf(0.55f, carH * 0.012f))
-                }
-                circle(canvas, wheelX, wheelY, wheelRadius * 0.20f, wheelAccent)
-            }
+            // Wheels are part of the approved car artwork. Do not draw any
+            // procedural circles, hubs or spokes over the sprite.
             canvas.restore()
             previousLevel = smoothedLevel
         }
