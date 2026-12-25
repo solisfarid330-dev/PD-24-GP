@@ -696,7 +696,7 @@ Java_com_pd24gp_MainActivity_nativeStopRecording(JNIEnv*, jclass) {
 extern "C" JNIEXPORT jint JNICALL
 Java_com_pd24gp_MainActivity_nativeReadRecordedFrames(JNIEnv* env, jclass, jfloatArray output) {
     if (output == nullptr) return 0;
-    if (!gRecordingActive.load(std::memory_order_acquire) && gRecordingCallbacksInFlight.load(std::memory_order_seq_cst) > 0) return -1;
+    if (!gRecordingActive.load(std::memory_order_seq_cst) && gRecordingCallbacksInFlight.load(std::memory_order_seq_cst) > 0) return -1;
     const jsize capacityFrames = env->GetArrayLength(output) / 2;
     if (capacityFrames <= 0) return 0;
     const uint64_t read = gRecordReadIndex.load(std::memory_order_relaxed);
