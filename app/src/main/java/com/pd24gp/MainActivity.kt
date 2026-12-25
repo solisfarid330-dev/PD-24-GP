@@ -169,6 +169,7 @@ class MainActivity : Activity() {
     private var currentProjectName = "Untitled"
     private var projectPersistenceReady = false
     @Volatile private var audioDesired = true
+    private var nextAudioRecoveryAtMs = 0L
     private var pendingExportSnapshot: ProjectSnapshot? = null
     private val projectAutosaveRunnable = Runnable { enqueueAutosave() }
 
@@ -659,7 +660,9 @@ class MainActivity : Activity() {
         val audioControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         startAudioButton = compactButton("START AUDIO") {
             audioDesired = true
+            nextAudioRecoveryAtMs = 0L
             val ok = nativeStart()
+            if (!ok) nextAudioRecoveryAtMs = SystemClock.elapsedRealtime() + 1000L
             refreshAudioStatus(!ok)
         }
         stopAudioButton = compactButton("STOP AUDIO") {
@@ -1136,9 +1139,16 @@ class MainActivity : Activity() {
     private val stepIndicatorUpdater = object : Runnable {
         override fun run() {
             if (audioDesired && !activityDestroyed && !nativeIsRunning()) {
-                val restarted = nativeStart()
-                refreshAudioStatus(!restarted)
-                if (restarted) sampleStatus.text = "AUDIO ENGINE RECOVERED"
+                val now = SystemClock.elapsedRealtime()
+                if (now >= nextAudioRecoveryAtMs) {
+                    nextAudioRecoveryAtMs = now + 1000L
+                    val restarted = nativeStart()
+                    refreshAudioStatus(!restarted)
+                    if (restarted) {
+                        nextAudioRecoveryAtMs = 0L
+                        sampleStatus.text = "AUDIO ENGINE RECOVERED"
+                    }
+                }
             }
             if (sequencerPlaying) {
                 val activePattern = nativeGetActivePattern().coerceIn(0, 15)
@@ -2303,6 +2313,8 @@ class MainActivity : Activity() {
         super.onResume()
         if (audioDesired && !activityDestroyed && !nativeIsRunning()) {
             val restarted = nativeStart()
+            if (!restarted) nextAudioRecoveryAtMs = SystemClock.elapsedRealtime() + 1000L
+            else nextAudioRecoveryAtMs = 0L
             refreshAudioStatus(!restarted)
         }
     }
