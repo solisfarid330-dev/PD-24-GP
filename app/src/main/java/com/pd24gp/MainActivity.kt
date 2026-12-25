@@ -452,7 +452,7 @@ class MainActivity : Activity() {
                 p.reset()
                 p.isAntiAlias = true
                 p.alpha = 155
-                p.filterBitmap = true
+                p.isFilterBitmap = true
                 canvas.drawBitmap(rival, null, RectF(rivalX, rivalY, rivalX + rivalW, rivalY + rivalH), p)
             }
 
@@ -476,7 +476,7 @@ class MainActivity : Activity() {
             canvas.rotate(turn, x + carW * 0.5f, y + carH * 0.72f)
             p.reset()
             p.isAntiAlias = true
-            p.filterBitmap = true
+            p.isFilterBitmap = true
             p.alpha = 255
             canvas.drawBitmap(car, null, RectF(x, y, x + carW, y + carH), p)
 
