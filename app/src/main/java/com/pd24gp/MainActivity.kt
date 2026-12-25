@@ -4,6 +4,11 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Rect
+import android.graphics.RectF
+import android.util.Base64
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -219,6 +224,8 @@ class MainActivity : Activity() {
         private var level = 0f
         private var smoothedLevel = 0f
         private var lastFrame = 0L
+        private var spriteSheet: Bitmap? = null
+        private var previousLevel = 0f
         private val bg = Color.rgb(4, 8, 10)
         private val palettes = arrayOf(
             intArrayOf(Color.rgb(35, 178, 166), Color.rgb(226, 174, 83), Color.rgb(226, 238, 235), Color.rgb(20, 39, 42)),
@@ -230,6 +237,11 @@ class MainActivity : Activity() {
         init {
             isClickable = true
             contentDescription = "Tap the car on the left to change Formula One car."
+            try {
+                val encoded = context.assets.open("gp24_cars.b64").bufferedReader().use { it.readText() }
+                val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                spriteSheet = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } catch (_: Exception) { spriteSheet = null }
         }
 
         override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
@@ -373,6 +385,7 @@ class MainActivity : Activity() {
             text(canvas, "GEAR  " + gear.toString().padStart(2, '0'), w - 7f, rowY, 7f, warm, true, Paint.Align.RIGHT)
             text(canvas, "TRACK  /  GP24 CIRCUIT", rx, h - 5f, 5.5f, ink, false)
             canvas.restore()
+            if (isAttachedToWindow) postInvalidateOnAnimation()
         }
 
         private fun drawTrackMap(canvas: Canvas, cx: Float, cy: Float, ww: Float, hh: Float, accent: Int) {
@@ -413,80 +426,51 @@ class MainActivity : Activity() {
 
         private fun drawFormulaCar(canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
                                    accent: Int, warm: Int, ink: Int, dark: Int) {
-            val s = minOf(width / 300f, height / 105f)
-            if (s <= 0f) return
-            val x = left + (width - 300f * s) * 0.5f
-            val y = top + (height - 105f * s) * 0.5f
-            fun pt(px: Float, py: Float) = floatArrayOf(x + px * s, y + py * s)
-            val baseline = y + 83f * s
-            val wheelR = when (era) { 3 -> 19f; 2 -> 17f; 1 -> 16f; else -> 15f } * s
-            val rearX = x + 75f * s
-            val frontX = x + 238f * s
-            val wheelY = baseline - wheelR
-            line(canvas, x + 4f * s, baseline + 2f * s, x + 294f * s, baseline + 2f * s, Color.argb(110, 180, 190, 190), 0.8f * s)
-            // Tires and hubs.
-            circle(canvas, rearX, wheelY, wheelR, Color.rgb(12, 14, 15), ink)
-            circle(canvas, frontX, wheelY, wheelR, Color.rgb(12, 14, 15), ink)
-            circle(canvas, rearX, wheelY, wheelR * 0.46f, dark, warm)
-            circle(canvas, frontX, wheelY, wheelR * 0.46f, dark, warm)
-
-            when (era) {
-                0 -> {
-                    polygon(canvas, floatArrayOf(
-                        x+8*s,y+57*s, x+32*s,y+55*s, x+49*s,y+48*s, x+83*s,y+45*s,
-                        x+111*s,y+40*s, x+139*s,y+42*s, x+163*s,y+51*s, x+190*s,y+54*s,
-                        x+218*s,y+55*s, x+255*s,y+61*s, x+287*s,y+61*s, x+294*s,y+68*s,
-                        x+265*s,y+70*s, x+218*s,y+70*s, x+187*s,y+68*s, x+151*s,y+69*s,
-                        x+116*s,y+69*s, x+87*s,y+70*s, x+52*s,y+69*s, x+28*s,y+67*s
-                    ), accent, ink, 0.8f*s)
-                    polygon(canvas, floatArrayOf(x+10*s,y+53*s,x+35*s,y+52*s,x+36*s,y+64*s,x+8*s,y+64*s), warm, ink, 0.7f*s)
-                    polygon(canvas, floatArrayOf(x+275*s,y+57*s,x+298*s,y+58*s,x+298*s,y+65*s,x+274*s,y+65*s), warm, ink, 0.7f*s)
-                    polygon(canvas, floatArrayOf(x+132*s,y+42*s,x+146*s,y+25*s,x+171*s,y+24*s,x+187*s,y+43*s), dark, ink, 0.7f*s)
-                    polygon(canvas, floatArrayOf(x+151*s,y+26*s,x+165*s,y+26*s,x+168*s,y+42*s,x+145*s,y+42*s), ink)
-                    polygon(canvas, floatArrayOf(x+105*s,y+46*s,x+115*s,y+38*s,x+132*s,y+40*s,x+139*s,y+50*s), warm)
-                    line(canvas,x+108*s,y+49*s,x+180*s,y+49*s,ink,1.2f*s)
-                }
-                1 -> {
-                    polygon(canvas, floatArrayOf(x+8*s,y+55*s,x+37*s,y+53*s,x+64*s,y+48*s,x+91*s,y+43*s,x+119*s,y+40*s,x+145*s,y+43*s,x+174*s,y+53*s,x+202*s,y+55*s,x+242*s,y+56*s,x+289*s,y+60*s,x+294*s,y+68*s,x+253*s,y+69*s,x+216*s,y+68*s,x+174*s,y+68*s,x+137*s,y+68*s,x+91*s,y+68*s,x+49*s,y+68*s,x+24*s,y+65*s), accent, ink, 0.8f*s)
-                    polygon(canvas,floatArrayOf(x+132*s,y+42*s,x+146*s,y+25*s,x+169*s,y+25*s,x+184*s,y+44*s),dark,ink,0.7f*s)
-                    polygon(canvas,floatArrayOf(x+151*s,y+27*s,x+164*s,y+27*s,x+166*s,y+42*s,x+145*s,y+42*s),ink)
-                    polygon(canvas,floatArrayOf(x+10*s,y+52*s,x+39*s,y+51*s,x+38*s,y+64*s,x+8*s,y+64*s),warm,ink,0.7f*s)
-                    polygon(canvas,floatArrayOf(x+276*s,y+56*s,x+299*s,y+57*s,x+299*s,y+65*s,x+276*s,y+65*s),warm,ink,0.7f*s)
-                    polygon(canvas,floatArrayOf(x+113*s,y+45*s,x+125*s,y+38*s,x+139*s,y+40*s,x+147*s,y+49*s),ink)
-                    line(canvas,x+65*s,y+57*s,x+235*s,y+57*s,ink,1f*s)
-                }
-                2 -> {
-                    polygon(canvas,floatArrayOf(x+8*s,y+57*s,x+39*s,y+54*s,x+69*s,y+48*s,x+101*s,y+46*s,x+128*s,y+42*s,x+150*s,y+45*s,x+175*s,y+53*s,x+212*s,y+56*s,x+258*s,y+58*s,x+294*s,y+60*s,x+297*s,y+68*s,x+250*s,y+68*s,x+208*s,y+67*s,x+166*s,y+68*s,x+118*s,y+67*s,x+67*s,y+67*s,x+31*s,y+66*s),accent,ink,0.8f*s)
-                    polygon(canvas,floatArrayOf(x+133*s,y+43*s,x+145*s,y+29*s,x+171*s,y+29*s,x+186*s,y+45*s),dark,ink,0.7f*s)
-                    polygon(canvas,floatArrayOf(x+151*s,y+30*s,x+165*s,y+30*s,x+167*s,y+43*s,x+145*s,y+43*s),ink)
-                    polygon(canvas,floatArrayOf(x+9*s,y+54*s,x+41*s,y+53*s,x+40*s,y+65*s,x+8*s,y+65*s),warm,ink,0.7f*s)
-                    polygon(canvas,floatArrayOf(x+276*s,y+56*s,x+299*s,y+56*s,x+299*s,y+64*s,x+276*s,y+64*s),warm,ink,0.7f*s)
-                    line(canvas,x+110*s,y+51*s,x+203*s,y+51*s,ink,1.4f*s)
-                    line(canvas,x+190*s,y+53*s,x+250*s,y+56*s,warm,1.2f*s)
-                }
-                else -> {
-                    // Long, narrow late-50s/early-60s cigar fuselage with exposed wheels.
-                    polygon(canvas,floatArrayOf(x+8*s,y+57*s,x+38*s,y+55*s,x+70*s,y+52*s,x+105*s,y+49*s,x+137*s,y+46*s,x+168*s,y+48*s,x+203*s,y+53*s,x+246*s,y+57*s,x+290*s,y+61*s,x+296*s,y+66*s,x+251*s,y+66*s,x+205*s,y+64*s,x+162*s,y+63*s,x+118*s,y+63*s,x+75*s,y+65*s,x+34*s,y+65*s),accent,ink,0.8f*s)
-                    polygon(canvas,floatArrayOf(x+135*s,y+46*s,x+150*s,y+31*s,x+170*s,y+31*s,x+181*s,y+47*s),dark,ink,0.7f*s)
-                    polygon(canvas,floatArrayOf(x+151*s,y+32*s,x+165*s,y+32*s,x+166*s,y+45*s,x+145*s,y+45*s),ink)
-                    polygon(canvas,floatArrayOf(x+8*s,y+54*s,x+31*s,y+54*s,x+31*s,y+61*s,x+8*s,y+61*s),warm,ink,0.6f*s)
-                    polygon(canvas,floatArrayOf(x+280*s,y+58*s,x+299*s,y+59*s,x+299*s,y+64*s,x+280*s,y+64*s),warm,ink,0.6f*s)
-                    line(canvas,x+65*s,y+57*s,x+238*s,y+58*s,ink,0.8f*s)
-                }
+            val sheet = spriteSheet
+            val src = Rect(era * 160, 0, (era + 1) * 160, 57)
+            val t = SystemClock.elapsedRealtime() / 1000f
+            val passPhase = (t % 8.5f) / 2.8f
+            if (sheet != null && passPhase < 1f) {
+                val rival = Rect(((era + 1) % 4) * 160, 0, (((era + 1) % 4) + 1) * 160, 57)
+                val pw = width * 0.48f
+                val px = left - width * 0.30f + width * 1.20f * passPhase
+                val py = top + height * 0.58f + kotlin.math.sin(t * 4f) * 1.5f
+                p.reset(); p.isAntiAlias = true; p.alpha = 150; p.filterBitmap = true
+                canvas.drawBitmap(sheet, rival, RectF(px, py, px + pw, py + pw * 0.36f), p)
             }
-            // GP 24 identity stripe and small number panel replace period sponsor marks.
-            polygon(canvas,floatArrayOf(x+184*s,y+55*s,x+224*s,y+56*s,x+229*s,y+61*s,x+185*s,y+60*s),warm)
-            text(canvas,"24",x+206*s,y+60*s,5.5f*s,Color.rgb(10,14,15),true,Paint.Align.CENTER)
-            if (era != 3) {
-                // Simplified period-correct front and rear wings.
-                polygon(canvas,floatArrayOf(x+2*s,y+49*s,x+32*s,y+49*s,x+33*s,y+54*s,x+2*s,y+54*s),ink,Color.WHITE,0.6f*s)
-                polygon(canvas,floatArrayOf(x+275*s,y+48*s,x+300*s,y+49*s,x+300*s,y+55*s,x+275*s,y+54*s),ink,Color.WHITE,0.6f*s)
+            if (sheet == null) {
+                text(canvas, "GP 24", left + width * 0.5f, top + height * 0.55f, 18f, accent, true, Paint.Align.CENTER)
+                return
             }
-            if (era == 3) {
-                // Exposed suspension arms and period wire-wheel hints.
-                line(canvas,rearX,wheelY-2*s,x+130*s,y+58*s,ink,0.8f*s)
-                line(canvas,frontX,wheelY-2*s,x+204*s,y+59*s,ink,0.8f*s)
+            val carW = minOf(width * 0.98f, height * 2.65f)
+            val carH = carW * 0.36f
+            val brake = (previousLevel - smoothedLevel).coerceIn(0f, 0.32f)
+            val bounce = -smoothedLevel * 2.2f + brake * 5f
+            val turn = kotlin.math.sin(t * 0.72f) * 1.1f
+            val x = left + (width - carW) * 0.5f
+            val y = top + (height - carH) * 0.52f + bounce
+            canvas.save()
+            canvas.rotate(turn, x + carW * 0.5f, y + carH * 0.72f)
+            p.reset(); p.isAntiAlias = true; p.filterBitmap = true
+            canvas.drawBitmap(sheet, src, RectF(x, y, x + carW, y + carH), p)
+            val wheelY = y + carH * 0.69f
+            val wheelRadius = carH * 0.115f
+            val spin = t * (3.0f + bpm / 28f + smoothedLevel * 9f)
+            for (wheelX in floatArrayOf(x + carW * 0.145f, x + carW * 0.855f)) {
+                p.reset(); p.isAntiAlias = true; p.color = Color.rgb(178, 184, 181)
+                p.style = Paint.Style.STROKE; p.strokeWidth = maxOf(0.65f, carH * 0.018f)
+                canvas.drawCircle(wheelX, wheelY, wheelRadius, p)
+                for (spoke in 0..4) {
+                    val a = spin + spoke * (2f * PI.toFloat() / 5f)
+                    line(canvas, wheelX, wheelY,
+                        wheelX + kotlin.math.cos(a) * wheelRadius * 0.78f,
+                        wheelY + kotlin.math.sin(a) * wheelRadius * 0.78f,
+                        Color.rgb(205, 209, 204), maxOf(0.55f, carH * 0.012f))
+                }
+                circle(canvas, wheelX, wheelY, wheelRadius * 0.20f, warm)
             }
+            canvas.restore()
+            previousLevel = smoothedLevel
         }
     }
 
