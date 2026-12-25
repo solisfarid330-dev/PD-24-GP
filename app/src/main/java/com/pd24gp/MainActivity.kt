@@ -279,7 +279,7 @@ class MainActivity : Activity() {
             typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
             setTextColor(Color.WHITE)
             letterSpacing = 0.08f
-        }, LinearLayout.LayoutParams(0, dp(34), 1f))
+        }, LinearLayout.LayoutParams(0, dp(40), 1f))
         topActions.addView(Button(this).apply {
             text = "PROJECTS"; textSize = 9f; isAllCaps = false
             minHeight = 0; minimumHeight = 0
@@ -290,11 +290,11 @@ class MainActivity : Activity() {
             minHeight = 0; minimumHeight = 0
             setOnClickListener { showPlaybackSettings() }
         }, LinearLayout.LayoutParams(dp(78), dp(30)))
-        root.addView(topActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)))
+        root.addView(topActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
         root.addView(cockpitRule("PERFORMANCE DISPLAY"),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
         val raceDisplay = TextView(this).apply {
-            text = "PD-24 GP     /     PERFORMANCE VISUALIZER\\n\\n                 READY"
+            text = "PD-24 GP     /     PERFORMANCE VISUALIZER\n\n                 READY"
             textSize = 12f
             typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
             letterSpacing = 0.16f
@@ -302,7 +302,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setBackground(instrumentSurface(Color.rgb(4, 8, 10), Color.WHITE))
         }
-        root.addView(raceDisplay, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(112)).apply {
+        root.addView(raceDisplay, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(160)).apply {
             bottomMargin = dp(3)
         })
         root.addView(cockpitRule("PERFORMANCE CONTROLS", "01"),
@@ -472,7 +472,7 @@ class MainActivity : Activity() {
                 setBackgroundColor(Color.rgb(48, 48, 48)); isAllCaps = false
                 minHeight = 0; minimumHeight = 0
                 layoutParams = GridLayout.LayoutParams().apply {
-                    width = 0; height = dp(47)
+                    width = 0; height = dp(56)
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                     rowSpec = GridLayout.spec(GridLayout.UNDEFINED)
                     setMargins(dp(2), dp(2), dp(2), dp(2))
@@ -621,7 +621,7 @@ class MainActivity : Activity() {
         performanceDeck.addView(padGrid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
             rightMargin = dp(4)
         })
-        performanceDeck.addView(controlBank, LinearLayout.LayoutParams(dp(76), dp(202)))
+        performanceDeck.addView(controlBank, LinearLayout.LayoutParams(dp(76), dp(248)))
         root.addView(performanceDeck, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(3) })
