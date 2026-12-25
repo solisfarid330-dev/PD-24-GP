@@ -178,9 +178,9 @@ public:
         // Enter the recording-reader guard before observing the active flag. This
         // closes the stop/read race: a callback that observes recording=true is
         // already counted, while callbacks entering after stop will observe false.
-        gRecordingCallbacksInFlight.fetch_add(1, std::memory_order_acq_rel);
-        const bool captureOutput = gRecordingActive.load(std::memory_order_acquire);
-        if (!captureOutput) gRecordingCallbacksInFlight.fetch_sub(1, std::memory_order_release);
+        gRecordingCallbacksInFlight.fetch_add(1, std::memory_order_seq_cst);
+        const bool captureOutput = gRecordingActive.load(std::memory_order_seq_cst);
+        if (!captureOutput) gRecordingCallbacksInFlight.fetch_sub(1, std::memory_order_seq_cst);
         uint64_t recordWrite = gRecordWriteIndex.load(std::memory_order_relaxed);
 
         const int liveEffect = gPendingEffect.exchange(0, std::memory_order_acq_rel);
@@ -400,7 +400,7 @@ public:
                     ++recordWrite;
                 } else {
                     gRecordingOverflow.store(true, std::memory_order_release);
-                    gRecordingActive.store(false, std::memory_order_release);
+                    gRecordingActive.store(false, std::memory_order_seq_cst);
                 }
             }
         }
@@ -684,7 +684,7 @@ Java_com_pd24gp_MainActivity_nativeBeginRecording(JNIEnv*, jclass) {
     gRecordReadIndex.store(0, std::memory_order_relaxed);
     gRecordWriteIndex.store(0, std::memory_order_relaxed);
     gRecordingOverflow.store(false, std::memory_order_relaxed);
-    gRecordingActive.store(true, std::memory_order_release);
+    gRecordingActive.store(true, std::memory_order_seq_cst);
     return JNI_TRUE;
 }
 
@@ -696,7 +696,7 @@ Java_com_pd24gp_MainActivity_nativeStopRecording(JNIEnv*, jclass) {
 extern "C" JNIEXPORT jint JNICALL
 Java_com_pd24gp_MainActivity_nativeReadRecordedFrames(JNIEnv* env, jclass, jfloatArray output) {
     if (output == nullptr) return 0;
-    if (!gRecordingActive.load(std::memory_order_acquire) && gRecordingCallbacksInFlight.load(std::memory_order_acquire) > 0) return -1;
+    if (!gRecordingActive.load(std::memory_order_acquire) && gRecordingCallbacksInFlight.load(std::memory_order_seq_cst) > 0) return -1;
     const jsize capacityFrames = env->GetArrayLength(output) / 2;
     if (capacityFrames <= 0) return 0;
     const uint64_t read = gRecordReadIndex.load(std::memory_order_relaxed);
