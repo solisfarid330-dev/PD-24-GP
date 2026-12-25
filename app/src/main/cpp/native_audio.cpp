@@ -603,6 +603,11 @@ Java_com_pd24gp_MainActivity_nativeLoadSample(JNIEnv* env, jclass, jint pad, jfl
     std::vector<float> decoded(static_cast<size_t>(length));
     env->GetFloatArrayRegion(samples, 0, length, decoded.data());
     if (env->ExceptionCheck()) return JNI_FALSE;
+    // A malformed or unusual float-PCM import must not inject NaNs/Infinities
+    // into the mixer, filter state, or limiter peak tracker.
+    for (float& value : decoded) {
+        if (!std::isfinite(value)) value = 0.0f;
+    }
 
     gSamples[static_cast<size_t>(pad)].data = std::move(decoded);
     gSamples[static_cast<size_t>(pad)].sampleRate = sampleRate;
