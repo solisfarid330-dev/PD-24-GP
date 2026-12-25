@@ -405,7 +405,7 @@ class MainActivity : Activity() {
             }
         }
         functionControls.addView(fxControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { leftMargin = dp(2) })
-        root.addView(functionControls, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)))
+        // These controls are placed in the dedicated side bank beside the 4×4 matrix.
 
         root.addView(cockpitRule("PATTERN / TRANSPORT", "02"),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
@@ -454,7 +454,7 @@ class MainActivity : Activity() {
         sequencerControls.addView(writeControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         sequencerControls.addView(copyControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         sequencerControls.addView(playControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2) })
-        root.addView(sequencerControls, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32)))
+        // Pattern and transport controls join the side bank rather than consuming another row.
 
         val sequencerInfo = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -621,9 +621,37 @@ class MainActivity : Activity() {
             padButtons[index] = pad
             padGrid.addView(pad)
         }
-        root.addView(padGrid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(3)
+        val controlBank = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = instrumentSurface(panelBackground, Color.WHITE)
+        }
+        functionControls.removeAllViews()
+        sequencerControls.removeAllViews()
+        val bankButtons = listOf(
+            soundControlButton, recordControlButton, fxControlButton, sliceControlButton,
+            patternControlButton, writeControlButton, copyControlButton, playControlButton
+        )
+        bankButtons.forEachIndexed { index, control ->
+            control.textSize = 9f
+            controlBank.addView(control, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            ).apply {
+                if (index > 0) topMargin = dp(2)
+            })
+        }
+        val performanceDeck = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        performanceDeck.addView(padGrid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = dp(4)
         })
+        performanceDeck.addView(controlBank, LinearLayout.LayoutParams(dp(76), dp(202)))
+        root.addView(performanceDeck, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(3) })
 
         root.addView(cockpitRule("VOICE / TONE PARAMETERS", "04"),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
