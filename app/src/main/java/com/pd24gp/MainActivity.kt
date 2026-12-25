@@ -229,8 +229,26 @@ class MainActivity : Activity() {
 
         init {
             isClickable = true
-            contentDescription = "Race display. Tap to change Formula One car."
-            setOnClickListener { onCarTap() }
+            contentDescription = "Tap the car on the left to change Formula One car."
+        }
+
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            if (event.x >= width * 0.505f) return false
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> return true
+                android.view.MotionEvent.ACTION_UP -> {
+                    onCarTap()
+                    performClick()
+                    return true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> return true
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
         }
 
         fun update(carEra: Int, tempo: Int, selectedPattern: Int, selectedGear: Int, audioLevel: Float) {
@@ -281,9 +299,12 @@ class MainActivity : Activity() {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
+            val density = resources.displayMetrics.density
+            val w = width / density
+            val h = height / density
             if (w <= 0f || h <= 0f) return
+            canvas.save()
+            canvas.scale(density, density)
             val now = SystemClock.elapsedRealtime()
             val dt = if (lastFrame == 0L) 0.05f else ((now - lastFrame) / 1000f).coerceIn(0f, 0.12f)
             lastFrame = now
@@ -351,6 +372,7 @@ class MainActivity : Activity() {
             text(canvas, "POS  P" + pattern.toString().padStart(2, '0'), rx, rowY, 7f, accent, true)
             text(canvas, "GEAR  " + gear.toString().padStart(2, '0'), w - 7f, rowY, 7f, warm, true, Paint.Align.RIGHT)
             text(canvas, "TRACK  /  GP24 CIRCUIT", rx, h - 5f, 5.5f, ink, false)
+            canvas.restore()
         }
 
         private fun drawTrackMap(canvas: Canvas, cx: Float, cy: Float, ww: Float, hh: Float, accent: Int) {
