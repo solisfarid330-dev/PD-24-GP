@@ -78,6 +78,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeIsRunning(): Boolean
         @JvmStatic external fun nativeSampleRate(): Int
         @JvmStatic external fun nativeFramesPerBurst(): Int
+        @JvmStatic external fun nativeGetOutputLevel(): Float
         @JvmStatic external fun nativeSetStep(pattern: Int, track: Int, step: Int, enabled: Boolean)
         @JvmStatic external fun nativeSetPattern(pattern: Int)
         @JvmStatic external fun nativeSetTempo(bpm: Int)
@@ -106,6 +107,8 @@ class MainActivity : Activity() {
     }
 
     private lateinit var audioStatus: TextView
+    private lateinit var raceDisplay: PerformanceDisplayView
+    private var selectedCarEra = 0
     private lateinit var startAudioButton: Button
     private lateinit var stopAudioButton: Button
     private lateinit var padStatus: TextView
@@ -189,6 +192,282 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private fun updatePerformanceDisplay() {
+        if (!::raceDisplay.isInitialized) return
+        raceDisplay.update(
+            selectedCarEra,
+            tempoBpm,
+            currentPattern + 1,
+            selectedPad + 1,
+            nativeGetOutputLevel().coerceIn(0f, 1f)
+        )
+    }
+
+    /**
+     * Compact GP instrument display. The car is deliberately stationary; only the
+     * RPM-style output meter responds to the actual post-limiter audio signal.
+     */
+    private inner class PerformanceDisplayView(
+        context: android.content.Context,
+        private val onCarTap: () -> Unit
+    ) : View(context) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var era = 0
+        private var bpm = 120
+        private var pattern = 1
+        private var gear = 1
+        private var level = 0f
+        private var smoothedLevel = 0f
+        private var lastFrame = 0L
+        private val bg = Color.rgb(4, 8, 10)
+        private val palettes = arrayOf(
+            intArrayOf(Color.rgb(35, 178, 166), Color.rgb(226, 174, 83), Color.rgb(226, 238, 235), Color.rgb(20, 39, 42)),
+            intArrayOf(Color.rgb(220, 65, 54), Color.rgb(240, 190, 91), Color.rgb(245, 242, 226), Color.rgb(42, 29, 27)),
+            intArrayOf(Color.rgb(218, 54, 45), Color.rgb(239, 190, 70), Color.rgb(239, 236, 218), Color.rgb(39, 32, 28)),
+            intArrayOf(Color.rgb(70, 133, 92), Color.rgb(207, 173, 104), Color.rgb(230, 220, 190), Color.rgb(30, 40, 32))
+        )
+
+        init {
+            isClickable = true
+            contentDescription = "Race display. Tap to change Formula One car."
+            setOnClickListener { onCarTap() }
+        }
+
+        fun update(carEra: Int, tempo: Int, selectedPattern: Int, selectedGear: Int, audioLevel: Float) {
+            era = carEra.coerceIn(0, 3)
+            bpm = tempo.coerceIn(40, 240)
+            pattern = selectedPattern.coerceIn(1, 16)
+            gear = selectedGear.coerceIn(1, 16)
+            level = audioLevel.coerceIn(0f, 1f)
+            invalidate()
+        }
+
+        private fun color(index: Int) = palettes[era][index]
+        private fun text(canvas: Canvas, value: String, x: Float, y: Float, size: Float,
+                         color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) {
+            p.reset()
+            p.isAntiAlias = true
+            p.color = color
+            p.textSize = size
+            p.typeface = if (bold) Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                else Typeface.create("monospace", Typeface.NORMAL)
+            p.textAlign = align
+            canvas.drawText(value, x, y, p)
+        }
+        private fun line(canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float,
+                         color: Int, width: Float = 1f) {
+            p.reset(); p.isAntiAlias = true; p.color = color; p.strokeWidth = width
+            p.style = Paint.Style.STROKE
+            canvas.drawLine(x1, y1, x2, y2, p)
+        }
+        private fun polygon(canvas: Canvas, points: FloatArray, fill: Int, stroke: Int? = null, width: Float = 1f) {
+            val path = android.graphics.Path()
+            path.moveTo(points[0], points[1])
+            var i = 2
+            while (i < points.size) { path.lineTo(points[i], points[i + 1]); i += 2 }
+            path.close()
+            p.reset(); p.isAntiAlias = true; p.color = fill; p.style = Paint.Style.FILL
+            canvas.drawPath(path, p)
+            if (stroke != null) {
+                p.color = stroke; p.style = Paint.Style.STROKE; p.strokeWidth = width
+                canvas.drawPath(path, p)
+            }
+        }
+        private fun circle(canvas: Canvas, x: Float, y: Float, r: Float, fill: Int, stroke: Int? = null) {
+            p.reset(); p.isAntiAlias = true; p.color = fill; p.style = Paint.Style.FILL
+            canvas.drawCircle(x, y, r, p)
+            if (stroke != null) { p.color = stroke; p.style = Paint.Style.STROKE; p.strokeWidth = 1f; canvas.drawCircle(x, y, r, p) }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val now = SystemClock.elapsedRealtime()
+            val dt = if (lastFrame == 0L) 0.05f else ((now - lastFrame) / 1000f).coerceIn(0f, 0.12f)
+            lastFrame = now
+            val smoothing = 1f - kotlin.math.exp(-dt * 13f)
+            smoothedLevel += (level - smoothedLevel) * smoothing
+
+            canvas.drawColor(bg)
+            val split = w * 0.505f
+            line(canvas, split, 5f, split, h - 5f, Color.rgb(100, 117, 118), 1f)
+            val accent = color(0)
+            val warm = color(1)
+            val ink = color(2)
+            val panel = color(3)
+
+            // Period-specific screen treatment.
+            when (era) {
+                0 -> {
+                    for (i in 1..3) line(canvas, 7f, h * i / 4f, split - 5f, h * i / 4f, Color.argb(28, 120, 190, 180), 0.6f)
+                    text(canvas, "GP24  /  HYBRID", 8f, 12f, 7f, accent, true)
+                }
+                1 -> {
+                    for (x in 8..(split.toInt() - 4) step 8) line(canvas, x.toFloat(), 17f, x.toFloat(), h - 7f, Color.argb(22, 220, 110, 90), 0.5f)
+                    text(canvas, "GP 24  •  V10", 8f, 12f, 7f, warm, true)
+                }
+                2 -> {
+                    line(canvas, 7f, 15f, split - 5f, 15f, warm, 1.2f)
+                    text(canvas, "GP-24 / TURBO", 8f, 11f, 7f, ink, true)
+                }
+                else -> {
+                    text(canvas, "GP 24  /  GRAND PRIX", 8f, 12f, 6.5f, warm, true)
+                    line(canvas, 8f, 16f, split - 5f, 16f, warm, 1f)
+                }
+            }
+            drawFormulaCar(canvas, 7f, h * 0.20f, split - 12f, h * 0.72f, accent, warm, ink, panel)
+            text(canvas, arrayOf("2022–26  /  GROUND EFFECT", "2000–05  /  V10", "1980s  /  TURBO", "1958–63  /  CLASSIC")[era],
+                split * 0.5f, h - 5f, 6f, ink, false, Paint.Align.CENTER)
+
+            // Right-hand telemetry: quiet, readable and tied to sampler state.
+            val rx = split + 7f
+            val rw = w - rx - 7f
+            if (era == 0) {
+                text(canvas, "RACE TELEMETRY", rx, 12f, 7f, accent, true)
+                line(canvas, rx, 16f, w - 7f, 16f, accent, 0.8f)
+            } else if (era == 1) {
+                text(canvas, "ENGINE DATA", rx, 12f, 7f, warm, true)
+                line(canvas, rx, 16f, w - 7f, 16f, warm, 1.2f)
+            } else if (era == 2) {
+                text(canvas, "COCKPIT DATA", rx, 12f, 7f, ink, true)
+                line(canvas, rx, 16f, w - 7f, 16f, warm, 1.3f)
+            } else {
+                text(canvas, "INSTRUMENTS", rx, 12f, 7f, warm, true)
+                line(canvas, rx, 16f, w - 7f, 16f, warm, 1f)
+            }
+
+            drawTrackMap(canvas, rx + rw * 0.72f, h * 0.31f, rw * 0.24f, h * 0.20f, accent)
+            drawRpmMeter(canvas, rx + rw * 0.37f, h * 0.39f, minOf(rw * 0.31f, h * 0.25f), smoothedLevel, accent, warm, ink)
+
+            val bpmY = h * 0.70f
+            text(canvas, "VELOCITY", rx, bpmY - 8f, 6f, ink, true)
+            text(canvas, bpm.toString(), rx, bpmY + 8f, minOf(17f, h * 0.17f), warm, true)
+            text(canvas, "BPM", rx + minOf(36f, rw * 0.42f), bpmY + 7f, 6f, ink, true)
+
+            val rowY = h * 0.91f
+            line(canvas, rx, rowY - 12f, w - 7f, rowY - 12f, Color.argb(110, 190, 205, 200), 0.7f)
+            text(canvas, "POS  P" + pattern.toString().padStart(2, '0'), rx, rowY, 7f, accent, true)
+            text(canvas, "GEAR  " + gear.toString().padStart(2, '0'), w - 7f, rowY, 7f, warm, true, Paint.Align.RIGHT)
+            text(canvas, "TRACK  /  GP24 CIRCUIT", rx, h - 5f, 5.5f, ink, false)
+        }
+
+        private fun drawTrackMap(canvas: Canvas, cx: Float, cy: Float, ww: Float, hh: Float, accent: Int) {
+            val path = android.graphics.Path()
+            path.moveTo(cx - ww * 0.45f, cy - hh * 0.15f)
+            path.cubicTo(cx - ww * 0.15f, cy - hh * 0.8f, cx + ww * 0.55f, cy - hh * 0.65f, cx + ww * 0.35f, cy - hh * 0.1f)
+            path.cubicTo(cx + ww * 0.15f, cy + hh * 0.55f, cx - ww * 0.55f, cy + hh * 0.55f, cx - ww * 0.35f, cy + hh * 0.15f)
+            path.cubicTo(cx - ww * 0.2f, cy - hh * 0.05f, cx + ww * 0.05f, cy + hh * 0.2f, cx + ww * 0.35f, cy + hh * 0.05f)
+            p.reset(); p.isAntiAlias = true; p.color = Color.argb(65, 220, 230, 220); p.strokeWidth = maxOf(2f, ww * 0.10f); p.style = Paint.Style.STROKE
+            canvas.drawPath(path, p)
+            p.color = accent; p.strokeWidth = 1.2f; canvas.drawPath(path, p)
+            circle(canvas, cx - ww * 0.45f, cy - hh * 0.15f, 2f, color(1))
+        }
+
+        private fun drawRpmMeter(canvas: Canvas, cx: Float, cy: Float, radius: Float, amount: Float,
+                                 accent: Int, warm: Int, ink: Int) {
+            if (radius < 10f) return
+            val start = 145f
+            val sweep = 250f
+            p.reset(); p.isAntiAlias = true; p.color = Color.argb(80, 180, 195, 190)
+            p.style = Paint.Style.STROKE; p.strokeWidth = maxOf(2f, radius * 0.13f); p.strokeCap = Paint.Cap.SQUARE
+            canvas.drawArc(cx - radius, cy - radius, cx + radius, cy + radius, start, sweep, false, p)
+            p.color = accent
+            canvas.drawArc(cx - radius, cy - radius, cx + radius, cy + radius, start, sweep * amount.coerceIn(0f, 1f), false, p)
+            val value = (amount * 12000f).toInt()
+            text(canvas, value.toString().padStart(4, '0'), cx, cy + 2f, maxOf(8f, radius * 0.40f), ink, true, Paint.Align.CENTER)
+            text(canvas, "RPM", cx, cy + radius * 0.48f, 6f, warm, true, Paint.Align.CENTER)
+            for (i in 0..8) {
+                val angle = Math.toRadians((start + sweep * i / 8f).toDouble())
+                val inner = radius * 1.10f
+                val outer = radius * 1.27f
+                line(canvas,
+                    cx + kotlin.math.cos(angle).toFloat() * inner, cy + kotlin.math.sin(angle).toFloat() * inner,
+                    cx + kotlin.math.cos(angle).toFloat() * outer, cy + kotlin.math.sin(angle).toFloat() * outer,
+                    if (i > 6) warm else ink, 0.8f)
+            }
+        }
+
+        private fun drawFormulaCar(canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
+                                   accent: Int, warm: Int, ink: Int, dark: Int) {
+            val s = minOf(width / 300f, height / 105f)
+            if (s <= 0f) return
+            val x = left + (width - 300f * s) * 0.5f
+            val y = top + (height - 105f * s) * 0.5f
+            fun pt(px: Float, py: Float) = floatArrayOf(x + px * s, y + py * s)
+            val baseline = y + 83f * s
+            val wheelR = when (era) { 3 -> 19f; 2 -> 17f; 1 -> 16f; else -> 15f } * s
+            val rearX = x + 75f * s
+            val frontX = x + 238f * s
+            val wheelY = baseline - wheelR
+            line(canvas, x + 4f * s, baseline + 2f * s, x + 294f * s, baseline + 2f * s, Color.argb(110, 180, 190, 190), 0.8f * s)
+            // Tires and hubs.
+            circle(canvas, rearX, wheelY, wheelR, Color.rgb(12, 14, 15), ink)
+            circle(canvas, frontX, wheelY, wheelR, Color.rgb(12, 14, 15), ink)
+            circle(canvas, rearX, wheelY, wheelR * 0.46f, dark, warm)
+            circle(canvas, frontX, wheelY, wheelR * 0.46f, dark, warm)
+
+            when (era) {
+                0 -> {
+                    polygon(canvas, floatArrayOf(
+                        x+8*s,y+57*s, x+32*s,y+55*s, x+49*s,y+48*s, x+83*s,y+45*s,
+                        x+111*s,y+40*s, x+139*s,y+42*s, x+163*s,y+51*s, x+190*s,y+54*s,
+                        x+218*s,y+55*s, x+255*s,y+61*s, x+287*s,y+61*s, x+294*s,y+68*s,
+                        x+265*s,y+70*s, x+218*s,y+70*s, x+187*s,y+68*s, x+151*s,y+69*s,
+                        x+116*s,y+69*s, x+87*s,y+70*s, x+52*s,y+69*s, x+28*s,y+67*s
+                    ), accent, ink, 0.8f*s)
+                    polygon(canvas, floatArrayOf(x+10*s,y+53*s,x+35*s,y+52*s,x+36*s,y+64*s,x+8*s,y+64*s), warm, ink, 0.7f*s)
+                    polygon(canvas, floatArrayOf(x+275*s,y+57*s,x+298*s,y+58*s,x+298*s,y+65*s,x+274*s,y+65*s), warm, ink, 0.7f*s)
+                    polygon(canvas, floatArrayOf(x+132*s,y+42*s,x+146*s,y+25*s,x+171*s,y+24*s,x+187*s,y+43*s), dark, ink, 0.7f*s)
+                    polygon(canvas, floatArrayOf(x+151*s,y+26*s,x+165*s,y+26*s,x+168*s,y+42*s,x+145*s,y+42*s), ink)
+                    polygon(canvas, floatArrayOf(x+105*s,y+46*s,x+115*s,y+38*s,x+132*s,y+40*s,x+139*s,y+50*s), warm)
+                    line(canvas,x+108*s,y+49*s,x+180*s,y+49*s,ink,1.2f*s)
+                }
+                1 -> {
+                    polygon(canvas, floatArrayOf(x+8*s,y+55*s,x+37*s,y+53*s,x+64*s,y+48*s,x+91*s,y+43*s,x+119*s,y+40*s,x+145*s,y+43*s,x+174*s,y+53*s,x+202*s,y+55*s,x+242*s,y+56*s,x+289*s,y+60*s,x+294*s,y+68*s,x+253*s,y+69*s,x+216*s,y+68*s,x+174*s,y+68*s,x+137*s,y+68*s,x+91*s,y+68*s,x+49*s,y+68*s,x+24*s,y+65*s), accent, ink, 0.8f*s)
+                    polygon(canvas,floatArrayOf(x+132*s,y+42*s,x+146*s,y+25*s,x+169*s,y+25*s,x+184*s,y+44*s),dark,ink,0.7f*s)
+                    polygon(canvas,floatArrayOf(x+151*s,y+27*s,x+164*s,y+27*s,x+166*s,y+42*s,x+145*s,y+42*s),ink)
+                    polygon(canvas,floatArrayOf(x+10*s,y+52*s,x+39*s,y+51*s,x+38*s,y+64*s,x+8*s,y+64*s),warm,ink,0.7f*s)
+                    polygon(canvas,floatArrayOf(x+276*s,y+56*s,x+299*s,y+57*s,x+299*s,y+65*s,x+276*s,y+65*s),warm,ink,0.7f*s)
+                    polygon(canvas,floatArrayOf(x+113*s,y+45*s,x+125*s,y+38*s,x+139*s,y+40*s,x+147*s,y+49*s),ink)
+                    line(canvas,x+65*s,y+57*s,x+235*s,y+57*s,ink,1f*s)
+                }
+                2 -> {
+                    polygon(canvas,floatArrayOf(x+8*s,y+57*s,x+39*s,y+54*s,x+69*s,y+48*s,x+101*s,y+46*s,x+128*s,y+42*s,x+150*s,y+45*s,x+175*s,y+53*s,x+212*s,y+56*s,x+258*s,y+58*s,x+294*s,y+60*s,x+297*s,y+68*s,x+250*s,y+68*s,x+208*s,y+67*s,x+166*s,y+68*s,x+118*s,y+67*s,x+67*s,y+67*s,x+31*s,y+66*s),accent,ink,0.8f*s)
+                    polygon(canvas,floatArrayOf(x+133*s,y+43*s,x+145*s,y+29*s,x+171*s,y+29*s,x+186*s,y+45*s),dark,ink,0.7f*s)
+                    polygon(canvas,floatArrayOf(x+151*s,y+30*s,x+165*s,y+30*s,x+167*s,y+43*s,x+145*s,y+43*s),ink)
+                    polygon(canvas,floatArrayOf(x+9*s,y+54*s,x+41*s,y+53*s,x+40*s,y+65*s,x+8*s,y+65*s),warm,ink,0.7f*s)
+                    polygon(canvas,floatArrayOf(x+276*s,y+56*s,x+299*s,y+56*s,x+299*s,y+64*s,x+276*s,y+64*s),warm,ink,0.7f*s)
+                    line(canvas,x+110*s,y+51*s,x+203*s,y+51*s,ink,1.4f*s)
+                    line(canvas,x+190*s,y+53*s,x+250*s,y+56*s,warm,1.2f*s)
+                }
+                else -> {
+                    // Long, narrow late-50s/early-60s cigar fuselage with exposed wheels.
+                    polygon(canvas,floatArrayOf(x+8*s,y+57*s,x+38*s,y+55*s,x+70*s,y+52*s,x+105*s,y+49*s,x+137*s,y+46*s,x+168*s,y+48*s,x+203*s,y+53*s,x+246*s,y+57*s,x+290*s,y+61*s,x+296*s,y+66*s,x+251*s,y+66*s,x+205*s,y+64*s,x+162*s,y+63*s,x+118*s,y+63*s,x+75*s,y+65*s,x+34*s,y+65*s),accent,ink,0.8f*s)
+                    polygon(canvas,floatArrayOf(x+135*s,y+46*s,x+150*s,y+31*s,x+170*s,y+31*s,x+181*s,y+47*s),dark,ink,0.7f*s)
+                    polygon(canvas,floatArrayOf(x+151*s,y+32*s,x+165*s,y+32*s,x+166*s,y+45*s,x+145*s,y+45*s),ink)
+                    polygon(canvas,floatArrayOf(x+8*s,y+54*s,x+31*s,y+54*s,x+31*s,y+61*s,x+8*s,y+61*s),warm,ink,0.6f*s)
+                    polygon(canvas,floatArrayOf(x+280*s,y+58*s,x+299*s,y+59*s,x+299*s,y+64*s,x+280*s,y+64*s),warm,ink,0.6f*s)
+                    line(canvas,x+65*s,y+57*s,x+238*s,y+58*s,ink,0.8f*s)
+                }
+            }
+            // GP 24 identity stripe and small number panel replace period sponsor marks.
+            polygon(canvas,floatArrayOf(x+184*s,y+55*s,x+224*s,y+56*s,x+229*s,y+61*s,x+185*s,y+60*s),warm)
+            text(canvas,"24",x+206*s,y+60*s,5.5f*s,Color.rgb(10,14,15),true,Paint.Align.CENTER)
+            if (era != 3) {
+                // Simplified period-correct front and rear wings.
+                polygon(canvas,floatArrayOf(x+2*s,y+49*s,x+32*s,y+49*s,x+33*s,y+54*s,x+2*s,y+54*s),ink,Color.WHITE,0.6f*s)
+                polygon(canvas,floatArrayOf(x+275*s,y+48*s,x+300*s,y+49*s,x+300*s,y+55*s,x+275*s,y+54*s),ink,Color.WHITE,0.6f*s)
+            }
+            if (era == 3) {
+                // Exposed suspension arms and period wire-wheel hints.
+                line(canvas,rearX,wheelY-2*s,x+130*s,y+58*s,ink,0.8f*s)
+                line(canvas,frontX,wheelY-2*s,x+204*s,y+59*s,ink,0.8f*s)
+            }
+        }
+    }
+
     // Instrument-face palette: charcoal panels, warm silkscreen, restrained amber and teal.
     private val deckBackground = Color.rgb(13, 17, 19)
     private val panelBackground = Color.rgb(24, 31, 34)
@@ -257,6 +536,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        selectedCarEra = getSharedPreferences("pd24_settings", MODE_PRIVATE).getInt("car_era", 0).coerceIn(0, 3)
         nativeSetLiveRecording(false, quantizeSteps)
         nativeSetSwing(swingPercent)
         nativeSetPatternChain(patternChain)
@@ -309,14 +589,10 @@ class MainActivity : Activity() {
         root.addView(topActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         root.addView(cockpitRule("PERFORMANCE DISPLAY"),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
-        val raceDisplay = TextView(this).apply {
-            text = "PD-24 GP     /     PERFORMANCE VISUALIZER\n\n                 READY"
-            textSize = 12f
-            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-            letterSpacing = 0.16f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setBackground(instrumentSurface(Color.rgb(4, 8, 10), Color.WHITE))
+        raceDisplay = PerformanceDisplayView(this) {
+            selectedCarEra = (selectedCarEra + 1) % 4
+            getSharedPreferences("pd24_settings", MODE_PRIVATE).edit().putInt("car_era", selectedCarEra).apply()
+            updatePerformanceDisplay()
         }
         root.addView(raceDisplay, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
             bottomMargin = dp(3)
@@ -869,6 +1145,7 @@ class MainActivity : Activity() {
         val started = nativeStart()
         refreshAudioStatus(!started)
         updateSampleCount()
+        updatePerformanceDisplay()
         projectPersistenceReady = true
         if (!restored) scheduleProjectAutosave(500)
         uiHandler.post(stepIndicatorUpdater)
@@ -1342,6 +1619,7 @@ class MainActivity : Activity() {
                 if (sequencerEditMode) syncPatternStepsFromNative(currentPattern)
                 stepReadout.text = "STEP -- / 16"
             }
+            updatePerformanceDisplay()
             uiHandler.postDelayed(this, 50)
         }
     }
