@@ -21,8 +21,9 @@ constexpr int kPatternChainCapacity = 128;
 constexpr int kVoiceCount = 32;
 constexpr uint64_t kRecordCapacityFrames = 48000ULL * 30ULL;
 std::array<float, kRecordCapacityFrames * 2> gRecordRing{};
-std::atomic<uint64_t> gRecordWriteIndex{0};
-std::atomic<uint64_t> gRecordReadIndex{0};
+std::atomic<uint32_t> gRecordWriteIndex{0};
+std::atomic<uint32_t> gRecordReadIndex{0};
+static_assert(std::atomic<uint32_t>::is_always_lock_free, "Recording indices must be lock-free on every supported ABI");
 std::atomic<bool> gRecordingActive{false};
 std::atomic<bool> gRecordingOverflow{false};
 std::atomic<int> gRecordingCallbacksInFlight{0};
@@ -184,7 +185,7 @@ public:
         gRecordingCallbacksInFlight.fetch_add(1, std::memory_order_seq_cst);
         const bool captureOutput = gRecordingActive.load(std::memory_order_seq_cst);
         if (!captureOutput) gRecordingCallbacksInFlight.fetch_sub(1, std::memory_order_seq_cst);
-        uint64_t recordWrite = gRecordWriteIndex.load(std::memory_order_relaxed);
+        uint32_t recordWrite = gRecordWriteIndex.load(std::memory_order_relaxed);
 
         const int liveEffect = gPendingEffect.exchange(0, std::memory_order_acq_rel);
         if (liveEffect > 0) gActiveEffect.store(liveEffect, std::memory_order_release);
@@ -401,7 +402,7 @@ public:
             output[frame * 2] = outputSample;
             output[frame * 2 + 1] = outputSample;
             if (captureOutput && gRecordingActive.load(std::memory_order_relaxed)) {
-                const uint64_t recordRead = gRecordReadIndex.load(std::memory_order_acquire);
+                const uint32_t recordRead = gRecordReadIndex.load(std::memory_order_acquire);
                 if (recordWrite - recordRead < kRecordCapacityFrames) {
                     const size_t recordIndex = static_cast<size_t>(recordWrite % kRecordCapacityFrames) * 2;
                     gRecordRing[recordIndex] = outputSample;
@@ -719,20 +720,20 @@ Java_com_pd24gp_MainActivity_nativeReadRecordedFrames(JNIEnv* env, jclass, jfloa
     if (!gRecordingActive.load(std::memory_order_seq_cst) && gRecordingCallbacksInFlight.load(std::memory_order_seq_cst) > 0) return -1;
     const jsize capacityFrames = env->GetArrayLength(output) / 2;
     if (capacityFrames <= 0) return 0;
-    const uint64_t read = gRecordReadIndex.load(std::memory_order_relaxed);
-    const uint64_t write = gRecordWriteIndex.load(std::memory_order_acquire);
-    const uint64_t available = write - read;
-    const jsize frames = static_cast<jsize>(std::min<uint64_t>(available, static_cast<uint64_t>(capacityFrames)));
+    const uint32_t read = gRecordReadIndex.load(std::memory_order_relaxed);
+    const uint32_t write = gRecordWriteIndex.load(std::memory_order_acquire);
+    const uint32_t available = write - read;
+    const jsize frames = static_cast<jsize>(std::min<uint32_t>(available, static_cast<uint32_t>(capacityFrames)));
     if (frames <= 0) return 0;
     std::vector<jfloat> chunk(static_cast<size_t>(frames) * 2);
     for (jsize frame = 0; frame < frames; ++frame) {
-        const size_t index = static_cast<size_t>((read + static_cast<uint64_t>(frame)) % kRecordCapacityFrames) * 2;
+        const size_t index = static_cast<size_t>((static_cast<uint64_t>(read) + static_cast<uint64_t>(frame)) % kRecordCapacityFrames) * 2;
         chunk[static_cast<size_t>(frame) * 2] = gRecordRing[index];
         chunk[static_cast<size_t>(frame) * 2 + 1] = gRecordRing[index + 1];
     }
     env->SetFloatArrayRegion(output, 0, frames * 2, chunk.data());
     if (env->ExceptionCheck()) return 0;
-    gRecordReadIndex.store(read + static_cast<uint64_t>(frames), std::memory_order_release);
+    gRecordReadIndex.store(read + static_cast<uint32_t>(frames), std::memory_order_release);
     return frames;
 }
 
