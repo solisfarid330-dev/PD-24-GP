@@ -586,7 +586,7 @@ class MainActivity : Activity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 if (filterMode) {
-                    val anchors = (0..19).map { it * 50 }.plus(207).distinct().toIntArray()
+                    val anchors = (0..19).map { it * 50 }.plus(21).distinct().toIntArray()
                     val p = softSnapProgress(progress, anchors, 6)
                     if (seekBar?.progress != p) seekBar?.progress = p
                     val resonance = 0.5f + p / 100f
