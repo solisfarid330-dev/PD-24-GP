@@ -824,9 +824,9 @@ class MainActivity : Activity() {
         importButton = compactButton("IMPORT AUDIO", ::chooseAudioFile)
         sampleManagerButton = compactButton("SAMPLES") { showSampleManager() }
         performanceRecordButton = compactButton("PERF REC") { togglePerformanceRecording() }
-        sampleActions.addView(importButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(2) })
+        sampleActions.addView(importButton, LinearLayout.LayoutParams(0, dp(30), 1f).apply { rightMargin = dp(2) })
         sampleActions.addView(sampleManagerButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
-        sampleActions.addView(performanceRecordButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2) })
+        sampleActions.addView(performanceRecordButton, LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(2) })
         root.addView(sampleActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32)).apply { topMargin = dp(2) })
 
         audioStatus = TextView(this).apply {
