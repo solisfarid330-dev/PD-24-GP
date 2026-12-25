@@ -469,12 +469,6 @@ private:
         selected->pitchLocked = (lockMask & 1) != 0;
         selected->volumeLocked = (lockMask & 2) != 0;
         selected->filterLocked = (lockMask & (4 | 8)) != 0;
-        const FilterCoefficients initialFilterCoefficients = selected->filterLocked
-                ? FilterCoefficients{selected->lockedFilterA1, selected->lockedFilterA2, selected->lockedFilterA3}
-                : filterCoefficients_[static_cast<size_t>(pad)];
-        selected->filterA1 = initialFilterCoefficients.a1;
-        selected->filterA2 = initialFilterCoefficients.a2;
-        selected->filterA3 = initialFilterCoefficients.a3;
         selected->lockedPitchRatio = pitchRatio;
         selected->lockedVolume = volume;
         if (selected->filterLocked) {
@@ -487,6 +481,12 @@ private:
             selected->lockedFilterA2 = g * a1;
             selected->lockedFilterA3 = g * g * a1;
         }
+        const FilterCoefficients initialFilterCoefficients = selected->filterLocked
+                ? FilterCoefficients{selected->lockedFilterA1, selected->lockedFilterA2, selected->lockedFilterA3}
+                : filterCoefficients_[static_cast<size_t>(pad)];
+        selected->filterA1 = initialFilterCoefficients.a1;
+        selected->filterA2 = initialFilterCoefficients.a2;
+        selected->filterA3 = initialFilterCoefficients.a3;
         const double sampleLength = static_cast<double>(samples_[static_cast<size_t>(pad)].data.size());
         const double start = std::clamp(static_cast<double>(trimStart), 0.0, 0.99);
         const double lengthFraction = std::clamp(static_cast<double>(trimLength), 0.01, 1.0);
