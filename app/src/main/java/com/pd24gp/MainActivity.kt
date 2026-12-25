@@ -589,9 +589,9 @@ class MainActivity : Activity() {
                     val anchors = (0..19).map { it * 50 }.plus(21).distinct().toIntArray()
                     val p = softSnapProgress(progress, anchors, 6)
                     if (seekBar?.progress != p) seekBar?.progress = p
-                    val resonance = 0.5f + p / 100f
+                    val resonance = if (p == 21) 0.707f else 0.5f + p / 100f
                     padFilterResonance[selectedPad] = resonance
-                    volumeValue.text = String.format(Locale.US, "Q %.2f", resonance)
+                    volumeValue.text = if (p == 21) "Q 0.707" else String.format(Locale.US, "Q %.2f", resonance)
                     nativeSetPadFilter(selectedPad, padFilterCutoff[selectedPad], resonance)
                 } else if (trimMode) {
                     val p = progress.coerceIn(10, 1000)
@@ -1665,7 +1665,7 @@ class MainActivity : Activity() {
             pitchSlider.progress = Math.round(Math.log(padFilterCutoff[selectedPad].coerceIn(20f, 20000f) / 20.0) / Math.log(1000.0) * 1000.0).toInt().coerceIn(0, 1000)
             volumeSlider.progress = Math.round((padFilterResonance[selectedPad] - 0.5f) * 100f).toInt().coerceIn(0, 950)
             pitchValue.text = formatCutoff(padFilterCutoff[selectedPad])
-            volumeValue.text = String.format(Locale.US, "Q %.1f", padFilterResonance[selectedPad])
+            volumeValue.text = if (padFilterResonance[selectedPad] == 0.707f) "Q 0.707" else String.format(Locale.US, "Q %.2f", padFilterResonance[selectedPad])
             nativeSetPadFilter(selectedPad, padFilterCutoff[selectedPad], padFilterResonance[selectedPad])
             (pitchSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "A  CUTOFF" }
             (volumeSlider.parent as LinearLayout).let { (it.getChildAt(0) as TextView).text = "B  RESON." }
