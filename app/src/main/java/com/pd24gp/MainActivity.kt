@@ -280,18 +280,32 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             letterSpacing = 0.08f
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        topActions.addView(Button(this).apply {
-            text = "PROJECTS"; textSize = 9f; isAllCaps = false
-            minHeight = 0; minimumHeight = 0; includeFontPadding = false
-            gravity = Gravity.CENTER; setPadding(dp(2), 0, dp(2), 0)
+        topActions.addView(TextView(this).apply {
+            text = "PROJECTS"; textSize = 9f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            setTextColor(instrumentInk)
+            letterSpacing = 0.045f
+            includeFontPadding = true
+            maxLines = 1; isSingleLine = true
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+            background = instrumentSurface(buttonBackground, instrumentEdge)
+            isClickable = true; isFocusable = true
             setOnClickListener { showProjectMenu() }
-        }, LinearLayout.LayoutParams(dp(82), dp(34)))
-        topActions.addView(Button(this).apply {
-            text = "SETTINGS"; textSize = 9f; isAllCaps = false
-            minHeight = 0; minimumHeight = 0; includeFontPadding = false
-            gravity = Gravity.CENTER; setPadding(dp(2), 0, dp(2), 0)
+        }, LinearLayout.LayoutParams(dp(88), dp(40)))
+        topActions.addView(TextView(this).apply {
+            text = "SETTINGS"; textSize = 9f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            setTextColor(instrumentInk)
+            letterSpacing = 0.045f
+            includeFontPadding = true
+            maxLines = 1; isSingleLine = true
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+            background = instrumentSurface(buttonBackground, instrumentEdge)
+            isClickable = true; isFocusable = true
             setOnClickListener { showPlaybackSettings() }
-        }, LinearLayout.LayoutParams(dp(82), dp(34)))
+        }, LinearLayout.LayoutParams(dp(88), dp(40)))
         root.addView(topActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         root.addView(cockpitRule("PERFORMANCE DISPLAY"),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
