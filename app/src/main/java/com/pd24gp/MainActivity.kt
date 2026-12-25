@@ -219,6 +219,52 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun cockpitRule(label: String, code: String): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        row.addView(TextView(this).apply {
+            text = code
+            textSize = 9f
+            typeface = Typeface.create("monospace", Typeface.BOLD)
+            setTextColor(instrumentAmber)
+            letterSpacing = 0.08f
+        }, LinearLayout.LayoutParams(dp(34), dp(20)))
+        row.addView(TextView(this).apply {
+            text = label
+            textSize = 9f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            setTextColor(instrumentInk)
+            letterSpacing = 0.16f
+        })
+        row.addView(View(this).apply {
+            setBackgroundColor(instrumentEdge)
+        }, LinearLayout.LayoutParams(0, dp(1), 1f).apply {
+            leftMargin = dp(8)
+            rightMargin = dp(6)
+        })
+        row.addView(TextView(this).apply {
+            text = "PD24"
+            textSize = 8f
+            typeface = Typeface.MONOSPACE
+            setTextColor(instrumentMuted)
+            letterSpacing = 0.12f
+        })
+        return row
+    }
+
+    private fun cockpitReadout(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 9f
+        typeface = Typeface.MONOSPACE
+        setTextColor(instrumentInk)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(6), 0, dp(6), 0)
+        background = instrumentSurface(Color.rgb(15, 21, 23), Color.rgb(54, 68, 70))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         nativeSetLiveRecording(false, quantizeSteps)
@@ -233,17 +279,40 @@ class MainActivity : Activity() {
             setPadding(dp(9), dp(7), dp(9), dp(7))
             setBackgroundColor(deckBackground)
         }
-        root.addView(TextView(this).apply {
-            text = "PD-24 GP"; textSize = 20f; setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); letterSpacing = 0.12f
+        val masthead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(1), dp(4), dp(1))
+        }
+        masthead.addView(TextView(this).apply {
+            text = "PD-24"
+            textSize = 21f
+            setTextColor(instrumentInk)
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            letterSpacing = 0.10f
         })
+        masthead.addView(TextView(this).apply {
+            text = "  /  GP"
+            textSize = 15f
+            setTextColor(instrumentAmber)
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            letterSpacing = 0.12f
+        })
+        masthead.addView(TextView(this).apply {
+            text = "  PORTABLE SAMPLING SYSTEM"
+            textSize = 8f
+            setTextColor(instrumentMuted)
+            typeface = Typeface.MONOSPACE
+            letterSpacing = 0.08f
+        }, LinearLayout.LayoutParams(0, dp(28), 1f))
+        root.addView(masthead, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)))
         val subtitleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         subtitleRow.addView(TextView(this).apply {
-            text = "PORTABLE DEVICE  /  GRAND PRIX"; textSize = 10f
-            setTextColor(Color.LTGRAY); letterSpacing = 0.16f
+            text = "FLIGHT DECK  •  AUDIO CONTROL UNIT  /  REV 1.0"; textSize = 8f
+            setTextColor(instrumentMuted); letterSpacing = 0.08f
         }, LinearLayout.LayoutParams(0, dp(30), 1f))
         subtitleRow.addView(Button(this).apply {
             text = "PROJECTS"; textSize = 9f; isAllCaps = false
@@ -257,12 +326,19 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(76), dp(28)))
         root.addView(subtitleRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)).apply { bottomMargin = dp(4) })
         root.addView(TextView(this).apply {
-            text = "SAMPLE DECK"; gravity = Gravity.CENTER; textSize = 14f
-            typeface = Typeface.MONOSPACE; setTextColor(Color.WHITE)
-            background = instrumentSurface(panelBackground)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
-                .apply { bottomMargin = dp(8) }
+            text = "SAMPLE DECK     /     16-CHANNEL PERFORMANCE CONSOLE"
+            gravity = Gravity.CENTER_VERTICAL
+            textSize = 9f
+            typeface = Typeface.create("monospace", Typeface.BOLD)
+            letterSpacing = 0.12f
+            setTextColor(instrumentInk)
+            setPadding(dp(8), 0, dp(8), 0)
+            background = instrumentSurface(Color.rgb(18, 25, 27), instrumentEdge)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(27)).apply {
+            topMargin = dp(2); bottomMargin = dp(4)
         })
+        root.addView(cockpitRule("PERFORMANCE CONTROLS", "01"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22)))
 
         val functionControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -332,8 +408,10 @@ class MainActivity : Activity() {
             }
         }
         functionControls.addView(fxControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { leftMargin = dp(2) })
-        root.addView(functionControls)
+        root.addView(functionControls, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)))
 
+        root.addView(cockpitRule("PATTERN / TRANSPORT", "02"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
         val sequencerControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         fun sequencerButton(label: String, action: () -> Unit): Button = Button(this).apply {
             text = label; textSize = 10f; isAllCaps = false; minHeight = 0; minimumHeight = 0; minWidth = 0
@@ -374,7 +452,7 @@ class MainActivity : Activity() {
         sequencerControls.addView(writeControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         sequencerControls.addView(copyControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         sequencerControls.addView(playControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2) })
-        root.addView(sequencerControls)
+        root.addView(sequencerControls, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32)))
 
         val sequencerInfo = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         patternReadout = TextView(this).apply {
@@ -396,8 +474,11 @@ class MainActivity : Activity() {
         sequencerInfo.addView(tempoReadout, LinearLayout.LayoutParams(0, dp(32), 1f))
         sequencerInfo.addView(tapTempoButton, LinearLayout.LayoutParams(dp(42), dp(30)))
         sequencerInfo.addView(sequencerButton("SEQ") { showSequencerSetup() }, LinearLayout.LayoutParams(dp(48), dp(30)))
-        root.addView(sequencerInfo)
-
+        root.addView(sequencerInfo, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(27)).apply {
+            topMargin = dp(2); bottomMargin = dp(2)
+        })
+        root.addView(cockpitRule("SOUND MATRIX  /  8 MELODIC + 8 DRUM", "03"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
         val padGrid = GridLayout(this).apply { columnCount = 4; rowCount = 4; useDefaultMargins = false }
         for (index in 0 until 16) {
             val pad = Button(this).apply {
@@ -405,12 +486,14 @@ class MainActivity : Activity() {
                 setBackgroundColor(Color.rgb(48, 48, 48)); isAllCaps = false
                 minHeight = 0; minimumHeight = 0
                 layoutParams = GridLayout.LayoutParams().apply {
-                    width = 0; height = dp(76)
+                    width = 0; height = dp(66)
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                     rowSpec = GridLayout.spec(GridLayout.UNDEFINED)
-                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                    setMargins(dp(2), dp(2), dp(2), dp(2))
                 }
-                text = (index + 1).toString().padStart(2, '0') + if (index < 8) " M" else " D"
+                text = (index + 1).toString().padStart(2, '0') + "\n" + if (index < 8) "MEL" else "DRM"
+                typeface = Typeface.create("monospace", Typeface.BOLD)
+                letterSpacing = 0.04f
                 setOnClickListener {
                     when (armedControl) {
                         "FX" -> {
@@ -525,11 +608,15 @@ class MainActivity : Activity() {
             padButtons[index] = pad
             padGrid.addView(pad)
         }
-        root.addView(padGrid)
+        root.addView(padGrid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(3)
+        })
 
+        root.addView(cockpitRule("VOICE / TONE PARAMETERS", "04"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
         val tonePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(6), dp(3), dp(6), dp(3))
+            setPadding(dp(7), dp(3), dp(7), dp(3))
             background = instrumentSurface(panelBackground)
         }
         val modeHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -649,19 +736,25 @@ class MainActivity : Activity() {
         })
         tonePanel.addView(toneRow("A  PITCH", pitchSlider, pitchValue))
         tonePanel.addView(toneRow("B  VOLUME", volumeSlider, volumeValue))
-        root.addView(tonePanel)
+        root.addView(tonePanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(3)
+        })
 
         padStatus = TextView(this).apply {
             text = "SELECTED PAD: 01"; textSize = 11f; setTextColor(Color.LTGRAY)
             typeface = Typeface.MONOSPACE; setPadding(0, dp(2), 0, 0)
         }
-        root.addView(padStatus)
+        root.addView(cockpitRule("SYSTEM STATUS / SELECTED CHANNEL", "05"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
+        root.addView(padStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
         sampleStatus = TextView(this).apply {
             text = "STARTER BANK: 8 MELODIC  /  8 DRUM"; textSize = 11f
             setTextColor(Color.LTGRAY); typeface = Typeface.MONOSPACE
             setPadding(0, dp(2), 0, dp(2))
         }
-        root.addView(sampleStatus)
+        root.addView(sampleStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
+        root.addView(cockpitRule("SAMPLE MANAGEMENT / AUDIO", "06"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
 
         micButton = recordControlButton
 
@@ -684,15 +777,15 @@ class MainActivity : Activity() {
         performanceRecordButton = compactButton("PERF REC") { togglePerformanceRecording() }
         sampleActions.addView(importButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(2) })
         sampleActions.addView(sampleManagerButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
-        sampleActions.addView(performanceRecordButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(2) })
-        root.addView(sampleActions)
+        sampleActions.addView(performanceRecordButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2) })
+        root.addView(sampleActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)))
 
         audioStatus = TextView(this).apply {
             text = "AUDIO: CHECKING…"; textSize = 10f; setTextColor(Color.LTGRAY)
             typeface = Typeface.MONOSPACE; gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(2), 0, dp(2))
         }
-        root.addView(audioStatus)
+        root.addView(audioStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22)))
         val audioControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         startAudioButton = compactButton("START AUDIO") {
             audioDesired = true
@@ -708,7 +801,7 @@ class MainActivity : Activity() {
         }
         audioControls.addView(startAudioButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(3) })
         audioControls.addView(stopAudioButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(3) })
-        root.addView(audioControls)
+        root.addView(audioControls, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)))
         setContentView(root)
         styleInstrumentTree(root)
 
