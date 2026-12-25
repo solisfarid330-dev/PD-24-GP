@@ -282,14 +282,16 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         topActions.addView(Button(this).apply {
             text = "PROJECTS"; textSize = 9f; isAllCaps = false
-            minHeight = 0; minimumHeight = 0
+            minHeight = 0; minimumHeight = 0; includeFontPadding = false
+            gravity = Gravity.CENTER; setPadding(dp(2), 0, dp(2), 0)
             setOnClickListener { showProjectMenu() }
-        }, LinearLayout.LayoutParams(dp(78), dp(30)))
+        }, LinearLayout.LayoutParams(dp(82), dp(34)))
         topActions.addView(Button(this).apply {
             text = "SETTINGS"; textSize = 9f; isAllCaps = false
-            minHeight = 0; minimumHeight = 0
+            minHeight = 0; minimumHeight = 0; includeFontPadding = false
+            gravity = Gravity.CENTER; setPadding(dp(2), 0, dp(2), 0)
             setOnClickListener { showPlaybackSettings() }
-        }, LinearLayout.LayoutParams(dp(78), dp(30)))
+        }, LinearLayout.LayoutParams(dp(82), dp(34)))
         root.addView(topActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         root.addView(cockpitRule("PERFORMANCE DISPLAY"),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
@@ -468,9 +470,12 @@ class MainActivity : Activity() {
         }
         for (index in 0 until 16) {
             val pad = Button(this).apply {
-                textSize = 17f; setTextColor(Color.WHITE)
+                textSize = 15f; setTextColor(Color.WHITE)
                 setBackgroundColor(Color.rgb(48, 48, 48)); isAllCaps = false
                 minHeight = 0; minimumHeight = 0
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, 0)
                 layoutParams = GridLayout.LayoutParams().apply {
                     width = 0; height = dp(64)
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
@@ -479,7 +484,8 @@ class MainActivity : Activity() {
                 }
                 text = (index + 1).toString().padStart(2, '0') + "\n" + if (index < 8) "MEL" else "DRM"
                 typeface = Typeface.create("monospace", Typeface.BOLD)
-                letterSpacing = 0.04f
+                letterSpacing = 0.015f
+                setLineSpacing(0f, 0.94f)
                 setOnClickListener {
                     when (armedControl) {
                         "FX" -> {
