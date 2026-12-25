@@ -4,7 +4,15 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Rect
+import android.graphics.RectF
+import android.util.Base64
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
@@ -18,7 +26,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.content.pm.PackageManager
+import android.content.pm.ActivityInfo
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
@@ -73,6 +83,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeIsRunning(): Boolean
         @JvmStatic external fun nativeSampleRate(): Int
         @JvmStatic external fun nativeFramesPerBurst(): Int
+        @JvmStatic external fun nativeGetOutputLevel(): Float
         @JvmStatic external fun nativeSetStep(pattern: Int, track: Int, step: Int, enabled: Boolean)
         @JvmStatic external fun nativeSetPattern(pattern: Int)
         @JvmStatic external fun nativeSetTempo(bpm: Int)
@@ -101,6 +112,8 @@ class MainActivity : Activity() {
     }
 
     private lateinit var audioStatus: TextView
+    private lateinit var raceDisplay: PerformanceDisplayView
+    private var selectedCarEra = 0
     private lateinit var startAudioButton: Button
     private lateinit var stopAudioButton: Button
     private lateinit var padStatus: TextView
@@ -184,53 +197,438 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private fun updatePerformanceDisplay() {
+        if (!::raceDisplay.isInitialized) return
+        raceDisplay.update(
+            selectedCarEra,
+            tempoBpm,
+            currentPattern + 1,
+            selectedPad + 1,
+            nativeGetOutputLevel().coerceIn(0f, 1f)
+        )
+    }
+
+    /**
+     * Compact GP instrument display. The car is deliberately stationary; only the
+     * RPM-style output meter responds to the actual post-limiter audio signal.
+     */
+    private inner class PerformanceDisplayView(
+        context: android.content.Context,
+        private val onCarTap: () -> Unit
+    ) : View(context) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var era = 0
+        private var bpm = 120
+        private var pattern = 1
+        private var gear = 1
+        private var level = 0f
+        private var smoothedLevel = 0f
+        private var lastFrame = 0L
+        private var spriteSheet: Bitmap? = null
+        private var carSprites: Array<Bitmap>? = null
+        private var previousLevel = 0f
+        private val bg = Color.rgb(4, 8, 10)
+        private val palettes = arrayOf(
+            intArrayOf(Color.rgb(35, 178, 166), Color.rgb(226, 174, 83), Color.rgb(226, 238, 235), Color.rgb(20, 39, 42)),
+            intArrayOf(Color.rgb(220, 65, 54), Color.rgb(240, 190, 91), Color.rgb(245, 242, 226), Color.rgb(42, 29, 27)),
+            intArrayOf(Color.rgb(218, 54, 45), Color.rgb(239, 190, 70), Color.rgb(239, 236, 218), Color.rgb(39, 32, 28)),
+            intArrayOf(Color.rgb(70, 133, 92), Color.rgb(207, 173, 104), Color.rgb(230, 220, 190), Color.rgb(30, 40, 32))
+        )
+
+        init {
+            isClickable = true
+            contentDescription = "Tap the car on the left to change Formula One car."
+            try {
+                val encoded = context.assets.open("gp24_cars.b64").bufferedReader().use { it.readText() }
+                val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                spriteSheet = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                val sheet = spriteSheet ?: throw IllegalStateException("Car sprite sheet could not be decoded")
+                require(sheet.width >= 640 && sheet.height >= 57) { "Car sprite sheet has unexpected dimensions" }
+                // Split the packed artwork into four independent bitmaps. Rendering now
+                // selects one complete car image, rather than drawing any legacy vector car.
+                carSprites = Array(4) { index ->
+                    val nativeSprite = Bitmap.createBitmap(sheet, index * 160, 0, 160, 57)
+                    // Preserve the approved silhouettes while giving Android a larger,
+                    // filtered source bitmap for clean display on high-density screens.
+                    Bitmap.createScaledBitmap(nativeSprite, 640, 228, true).also {
+                        if (it !== nativeSprite) nativeSprite.recycle()
+                    }
+                }
+            } catch (_: Exception) {
+                spriteSheet = null
+                carSprites = null
+            }
+        }
+
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            if (event.x >= width * 0.505f) return false
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> return true
+                android.view.MotionEvent.ACTION_UP -> {
+                    onCarTap()
+                    performClick()
+                    return true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> return true
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+
+        fun update(carEra: Int, tempo: Int, selectedPattern: Int, selectedGear: Int, audioLevel: Float) {
+            era = carEra.coerceIn(0, 3)
+            bpm = tempo.coerceIn(40, 240)
+            pattern = selectedPattern.coerceIn(1, 16)
+            gear = selectedGear.coerceIn(1, 16)
+            level = audioLevel.coerceIn(0f, 1f)
+            invalidate()
+        }
+
+        private fun color(index: Int) = palettes[era][index]
+        private fun text(canvas: Canvas, value: String, x: Float, y: Float, size: Float,
+                         color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) {
+            p.reset()
+            p.isAntiAlias = true
+            p.color = color
+            p.textSize = size
+            p.typeface = if (bold) Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                else Typeface.create("monospace", Typeface.NORMAL)
+            p.textAlign = align
+            canvas.drawText(value, x, y, p)
+        }
+        private fun line(canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float,
+                         color: Int, width: Float = 1f) {
+            p.reset(); p.isAntiAlias = true; p.color = color; p.strokeWidth = width
+            p.style = Paint.Style.STROKE
+            canvas.drawLine(x1, y1, x2, y2, p)
+        }
+        private fun polygon(canvas: Canvas, points: FloatArray, fill: Int, stroke: Int? = null, width: Float = 1f) {
+            val path = android.graphics.Path()
+            path.moveTo(points[0], points[1])
+            var i = 2
+            while (i < points.size) { path.lineTo(points[i], points[i + 1]); i += 2 }
+            path.close()
+            p.reset(); p.isAntiAlias = true; p.color = fill; p.style = Paint.Style.FILL
+            canvas.drawPath(path, p)
+            if (stroke != null) {
+                p.color = stroke; p.style = Paint.Style.STROKE; p.strokeWidth = width
+                canvas.drawPath(path, p)
+            }
+        }
+        private fun circle(canvas: Canvas, x: Float, y: Float, r: Float, fill: Int, stroke: Int? = null) {
+            p.reset(); p.isAntiAlias = true; p.color = fill; p.style = Paint.Style.FILL
+            canvas.drawCircle(x, y, r, p)
+            if (stroke != null) { p.color = stroke; p.style = Paint.Style.STROKE; p.strokeWidth = 1f; canvas.drawCircle(x, y, r, p) }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val density = resources.displayMetrics.density
+            val w = width / density
+            val h = height / density
+            if (w <= 0f || h <= 0f) return
+            canvas.save()
+            canvas.scale(density, density)
+            val now = SystemClock.elapsedRealtime()
+            val dt = if (lastFrame == 0L) 0.05f else ((now - lastFrame) / 1000f).coerceIn(0f, 0.12f)
+            lastFrame = now
+            val smoothing = 1f - kotlin.math.exp(-dt * 13f)
+            smoothedLevel += (level - smoothedLevel) * smoothing
+
+            canvas.drawColor(bg)
+            val split = w * 0.505f
+            line(canvas, split, 5f, split, h - 5f, Color.rgb(100, 117, 118), 1f)
+            val accent = color(0)
+            val warm = color(1)
+            val ink = color(2)
+            val panel = color(3)
+
+            // Period-specific screen treatment.
+            when (era) {
+                0 -> {
+                    for (i in 1..3) line(canvas, 7f, h * i / 4f, split - 5f, h * i / 4f, Color.argb(28, 120, 190, 180), 0.6f)
+                    text(canvas, "GP24  /  HYBRID", 8f, 12f, 7f, accent, true)
+                }
+                1 -> {
+                    for (x in 8..(split.toInt() - 4) step 8) line(canvas, x.toFloat(), 17f, x.toFloat(), h - 7f, Color.argb(22, 220, 110, 90), 0.5f)
+                    text(canvas, "GP 24  •  V10", 8f, 12f, 7f, warm, true)
+                }
+                2 -> {
+                    line(canvas, 7f, 15f, split - 5f, 15f, warm, 1.2f)
+                    text(canvas, "GP-24 / TURBO", 8f, 11f, 7f, ink, true)
+                }
+                else -> {
+                    text(canvas, "GP 24  /  GRAND PRIX", 8f, 12f, 6.5f, warm, true)
+                    line(canvas, 8f, 16f, split - 5f, 16f, warm, 1f)
+                }
+            }
+            drawSpriteCar(canvas, 7f, h * 0.20f, split - 12f, h * 0.72f, warm)
+            text(canvas, arrayOf("2022–26  /  GROUND EFFECT", "2000–05  /  V10", "1980s  /  TURBO", "1958–63  /  CLASSIC")[era],
+                split * 0.5f, h - 5f, 6f, ink, false, Paint.Align.CENTER)
+
+            // Right-hand telemetry: quiet, readable and tied to sampler state.
+            val rx = split + 7f
+            val rw = w - rx - 7f
+            if (era == 0) {
+                text(canvas, "RACE TELEMETRY", rx, 12f, 7f, accent, true)
+                line(canvas, rx, 16f, w - 7f, 16f, accent, 0.8f)
+            } else if (era == 1) {
+                text(canvas, "ENGINE DATA", rx, 12f, 7f, warm, true)
+                line(canvas, rx, 16f, w - 7f, 16f, warm, 1.2f)
+            } else if (era == 2) {
+                text(canvas, "COCKPIT DATA", rx, 12f, 7f, ink, true)
+                line(canvas, rx, 16f, w - 7f, 16f, warm, 1.3f)
+            } else {
+                text(canvas, "INSTRUMENTS", rx, 12f, 7f, warm, true)
+                line(canvas, rx, 16f, w - 7f, 16f, warm, 1f)
+            }
+
+            drawTrackMap(canvas, rx + rw * 0.72f, h * 0.31f, rw * 0.24f, h * 0.20f, accent)
+            drawRpmMeter(canvas, rx + rw * 0.37f, h * 0.39f, minOf(rw * 0.31f, h * 0.25f), smoothedLevel, accent, warm, ink)
+
+            val bpmY = h * 0.70f
+            text(canvas, "VELOCITY", rx, bpmY - 8f, 6f, ink, true)
+            text(canvas, bpm.toString(), rx, bpmY + 8f, minOf(17f, h * 0.17f), warm, true)
+            text(canvas, "BPM", rx + minOf(36f, rw * 0.42f), bpmY + 7f, 6f, ink, true)
+
+            val rowY = h * 0.91f
+            line(canvas, rx, rowY - 12f, w - 7f, rowY - 12f, Color.argb(110, 190, 205, 200), 0.7f)
+            text(canvas, "POS  P" + pattern.toString().padStart(2, '0'), rx, rowY, 7f, accent, true)
+            text(canvas, "GEAR  " + gear.toString().padStart(2, '0'), w - 7f, rowY, 7f, warm, true, Paint.Align.RIGHT)
+            text(canvas, "TRACK  /  GP24 CIRCUIT", rx, h - 5f, 5.5f, ink, false)
+            canvas.restore()
+            if (isAttachedToWindow) postInvalidateOnAnimation()
+        }
+
+        private fun drawTrackMap(canvas: Canvas, cx: Float, cy: Float, ww: Float, hh: Float, accent: Int) {
+            val path = android.graphics.Path()
+            path.moveTo(cx - ww * 0.45f, cy - hh * 0.15f)
+            path.cubicTo(cx - ww * 0.15f, cy - hh * 0.8f, cx + ww * 0.55f, cy - hh * 0.65f, cx + ww * 0.35f, cy - hh * 0.1f)
+            path.cubicTo(cx + ww * 0.15f, cy + hh * 0.55f, cx - ww * 0.55f, cy + hh * 0.55f, cx - ww * 0.35f, cy + hh * 0.15f)
+            path.cubicTo(cx - ww * 0.2f, cy - hh * 0.05f, cx + ww * 0.05f, cy + hh * 0.2f, cx + ww * 0.35f, cy + hh * 0.05f)
+            p.reset(); p.isAntiAlias = true; p.color = Color.argb(65, 220, 230, 220); p.strokeWidth = maxOf(2f, ww * 0.10f); p.style = Paint.Style.STROKE
+            canvas.drawPath(path, p)
+            p.color = accent; p.strokeWidth = 1.2f; canvas.drawPath(path, p)
+            circle(canvas, cx - ww * 0.45f, cy - hh * 0.15f, 2f, color(1))
+        }
+
+        private fun drawRpmMeter(canvas: Canvas, cx: Float, cy: Float, radius: Float, amount: Float,
+                                 accent: Int, warm: Int, ink: Int) {
+            if (radius < 10f) return
+            val start = 145f
+            val sweep = 250f
+            p.reset(); p.isAntiAlias = true; p.color = Color.argb(80, 180, 195, 190)
+            p.style = Paint.Style.STROKE; p.strokeWidth = maxOf(2f, radius * 0.13f); p.strokeCap = Paint.Cap.SQUARE
+            canvas.drawArc(cx - radius, cy - radius, cx + radius, cy + radius, start, sweep, false, p)
+            p.color = accent
+            canvas.drawArc(cx - radius, cy - radius, cx + radius, cy + radius, start, sweep * amount.coerceIn(0f, 1f), false, p)
+            val value = (amount * 12000f).toInt()
+            text(canvas, value.toString().padStart(4, '0'), cx, cy + 2f, maxOf(8f, radius * 0.40f), ink, true, Paint.Align.CENTER)
+            text(canvas, "RPM", cx, cy + radius * 0.48f, 6f, warm, true, Paint.Align.CENTER)
+            for (i in 0..8) {
+                val angle = Math.toRadians((start + sweep * i / 8f).toDouble())
+                val inner = radius * 1.10f
+                val outer = radius * 1.27f
+                line(canvas,
+                    cx + kotlin.math.cos(angle).toFloat() * inner, cy + kotlin.math.sin(angle).toFloat() * inner,
+                    cx + kotlin.math.cos(angle).toFloat() * outer, cy + kotlin.math.sin(angle).toFloat() * outer,
+                    if (i > 6) warm else ink, 0.8f)
+            }
+        }
+
+        private fun drawSpriteCar(canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
+                                  wheelAccent: Int) {
+            val sprites = carSprites
+            val t = SystemClock.elapsedRealtime() / 1000f
+            val passPhase = (t % 8.5f) / 2.8f
+
+            // Traffic uses a different era sprite and remains behind the selected car.
+            if (sprites != null && passPhase < 1f) {
+                val rivalIndex = (era + 1) % sprites.size
+                val rival = sprites[rivalIndex]
+                val rivalW = width * 0.46f
+                val rivalH = rivalW * rival.height / rival.width
+                val rivalX = left - width * 0.28f + width * 1.18f * passPhase
+                val rivalY = top + height * 0.59f + kotlin.math.sin(t * 4f) * 1.5f
+                p.reset()
+                p.isAntiAlias = true
+                p.alpha = 155
+                p.isFilterBitmap = true
+                canvas.drawBitmap(rival, null, RectF(rivalX, rivalY, rivalX + rivalW, rivalY + rivalH), p)
+            }
+
+            if (sprites == null || sprites.size != 4) {
+                // Fail visibly rather than silently reverting to the old drawn car.
+                text(canvas, "CAR SPRITES NOT LOADED", left + width * 0.5f,
+                    top + height * 0.55f, 8f, wheelAccent, true, Paint.Align.CENTER)
+                return
+            }
+
+            val car = sprites[era]
+            val carW = minOf(width * 0.99f, height * 2.65f)
+            val carH = carW * car.height / car.width
+            val brake = (previousLevel - smoothedLevel).coerceIn(0f, 0.32f)
+            val bounce = -smoothedLevel * 2.2f + brake * 5f
+            val turn = kotlin.math.sin(t * 0.72f) * 1.1f
+            val x = left + (width - carW) * 0.5f
+            val y = top + (height - carH) * 0.52f + bounce
+
+            canvas.save()
+            canvas.rotate(turn, x + carW * 0.5f, y + carH * 0.72f)
+            p.reset()
+            p.isAntiAlias = true
+            p.isFilterBitmap = true
+            p.alpha = 255
+            canvas.drawBitmap(car, null, RectF(x, y, x + carW, y + carH), p)
+
+            // Wheels are part of the approved car artwork. Do not draw any
+            // procedural circles, hubs or spokes over the sprite.
+            canvas.restore()
+            previousLevel = smoothedLevel
+        }
+    }
+
+    // Instrument-face palette: charcoal panels, warm silkscreen, restrained amber and teal.
+    private val deckBackground = Color.rgb(13, 17, 19)
+    private val panelBackground = Color.rgb(24, 31, 34)
+    private val buttonBackground = Color.rgb(34, 43, 46)
+    private val instrumentEdge = Color.WHITE
+    private val instrumentInk = Color.WHITE
+    private val instrumentMuted = Color.rgb(190, 196, 198)
+    private val instrumentAmber = Color.rgb(222, 169, 83)
+    private val instrumentTeal = Color.rgb(91, 151, 143)
+
+    private fun instrumentSurface(fill: Int, stroke: Int = instrumentEdge): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(fill)
+            setStroke(dp(1), stroke)
+            cornerRadius = dp(4).toFloat()
+        }
+
+    private fun setInstrumentButton(button: Button, active: Boolean = false, activeColor: Int = instrumentAmber) {
+        button.background = instrumentSurface(if (active) activeColor else buttonBackground,
+            if (active) activeColor else instrumentEdge)
+        button.setTextColor(if (active) deckBackground else instrumentInk)
+        button.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        button.letterSpacing = 0.055f
+    }
+
+    private fun styleInstrumentTree(view: View) {
+        if (view is Button) setInstrumentButton(view)
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) styleInstrumentTree(view.getChildAt(i))
+        }
+    }
+
+    // Centered silkscreen legends between continuous white instrument rules.
+    private fun cockpitRule(label: String, code: String = ""): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(2), 0, dp(2), 0)
+            addView(View(this@MainActivity).apply { setBackgroundColor(Color.WHITE) },
+                LinearLayout.LayoutParams(0, dp(1), 1f))
+            addView(TextView(this@MainActivity).apply {
+                text = label
+                textSize = 9f
+                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                letterSpacing = 0.13f
+                gravity = Gravity.CENTER
+                setPadding(dp(9), 0, dp(9), 0)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(20)))
+            addView(View(this@MainActivity).apply { setBackgroundColor(Color.WHITE) },
+                LinearLayout.LayoutParams(0, dp(1), 1f))
+        }
+    }
+
+    private fun cockpitReadout(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 9f
+        typeface = Typeface.MONOSPACE
+        setTextColor(instrumentInk)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(6), 0, dp(6), 0)
+        background = instrumentSurface(Color.rgb(15, 21, 23), Color.rgb(54, 68, 70))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        selectedCarEra = getSharedPreferences("pd24_settings", MODE_PRIVATE).getInt("car_era", 0).coerceIn(0, 3)
         nativeSetLiveRecording(false, quantizeSteps)
         nativeSetSwing(swingPercent)
         nativeSetPatternChain(patternChain)
-        window.statusBarColor = Color.rgb(18, 18, 18)
-        window.navigationBarColor = Color.rgb(18, 18, 18)
-        window.decorView.setBackgroundColor(Color.rgb(18, 18, 18))
+        window.statusBarColor = deckBackground
+        window.navigationBarColor = deckBackground
+        window.decorView.setBackgroundColor(deckBackground)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            setBackgroundColor(deckBackground)
         }
-        root.addView(TextView(this).apply {
-            text = "PD-24 GP"; textSize = 20f; setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); letterSpacing = 0.12f
-        })
-        val subtitleRow = LinearLayout(this).apply {
+        val topActions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        subtitleRow.addView(TextView(this).apply {
-            text = "PORTABLE DEVICE  /  GRAND PRIX"; textSize = 10f
-            setTextColor(Color.LTGRAY); letterSpacing = 0.16f
-        }, LinearLayout.LayoutParams(0, dp(30), 1f))
-        subtitleRow.addView(Button(this).apply {
-            text = "PROJECTS"; textSize = 9f; isAllCaps = false
-            minHeight = 0; minimumHeight = 0; setPadding(dp(2), 0, dp(2), 0)
+        topActions.addView(TextView(this).apply {
+            text = "PD-24  /  GP"
+            textSize = 17f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            letterSpacing = 0.08f
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        topActions.addView(TextView(this).apply {
+            text = "PROJECTS"; textSize = 9f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            setTextColor(instrumentInk)
+            letterSpacing = 0.045f
+            includeFontPadding = true
+            maxLines = 1; isSingleLine = true
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+            background = instrumentSurface(buttonBackground, instrumentEdge)
+            isClickable = true; isFocusable = true
             setOnClickListener { showProjectMenu() }
-        }, LinearLayout.LayoutParams(dp(76), dp(28)))
-        subtitleRow.addView(Button(this).apply {
-            text = "SETTINGS"; textSize = 9f; isAllCaps = false
-            minHeight = 0; minimumHeight = 0; setPadding(dp(3), 0, dp(3), 0)
+        }, LinearLayout.LayoutParams(dp(88), dp(40)))
+        topActions.addView(TextView(this).apply {
+            text = "SETTINGS"; textSize = 9f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            setTextColor(instrumentInk)
+            letterSpacing = 0.045f
+            includeFontPadding = true
+            maxLines = 1; isSingleLine = true
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+            background = instrumentSurface(buttonBackground, instrumentEdge)
+            isClickable = true; isFocusable = true
             setOnClickListener { showPlaybackSettings() }
-        }, LinearLayout.LayoutParams(dp(76), dp(28)))
-        root.addView(subtitleRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)).apply { bottomMargin = dp(4) })
-        root.addView(TextView(this).apply {
-            text = "SAMPLE DECK"; gravity = Gravity.CENTER; textSize = 14f
-            typeface = Typeface.MONOSPACE; setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(35, 35, 35))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
-                .apply { bottomMargin = dp(8) }
+        }, LinearLayout.LayoutParams(dp(88), dp(40)))
+        root.addView(topActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        root.addView(cockpitRule("PERFORMANCE DISPLAY"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
+        raceDisplay = PerformanceDisplayView(this) {
+            selectedCarEra = (selectedCarEra + 1) % 4
+            getSharedPreferences("pd24_settings", MODE_PRIVATE).edit().putInt("car_era", selectedCarEra).apply()
+            updatePerformanceDisplay()
+        }
+        root.addView(raceDisplay, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            bottomMargin = dp(3)
         })
+        root.addView(cockpitRule("PERFORMANCE CONTROLS", "01"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22)))
 
         val functionControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = instrumentSurface(panelBackground)
         }
         soundControlButton = Button(this).apply {
             text = "SOUND"; textSize = 11f; isAllCaps = false
@@ -296,9 +694,16 @@ class MainActivity : Activity() {
             }
         }
         functionControls.addView(fxControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { leftMargin = dp(2) })
-        root.addView(functionControls)
+        // These controls are placed in the dedicated side bank beside the 4×4 matrix.
 
-        val sequencerControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        root.addView(cockpitRule("PATTERN / TRANSPORT", "02"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
+        val sequencerControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(2), dp(3), dp(2))
+            background = instrumentSurface(panelBackground)
+        }
         fun sequencerButton(label: String, action: () -> Unit): Button = Button(this).apply {
             text = label; textSize = 10f; isAllCaps = false; minHeight = 0; minimumHeight = 0; minWidth = 0
             setPadding(dp(2), dp(2), dp(2), dp(2)); setOnClickListener { action() }
@@ -338,9 +743,14 @@ class MainActivity : Activity() {
         sequencerControls.addView(writeControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         sequencerControls.addView(copyControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         sequencerControls.addView(playControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2) })
-        root.addView(sequencerControls)
+        // Pattern and transport controls join the side bank rather than consuming another row.
 
-        val sequencerInfo = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val sequencerInfo = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(4), 0)
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
+        }
         patternReadout = TextView(this).apply {
             text = "PATTERN 01 / 16"; textSize = 10f; typeface = Typeface.MONOSPACE
             setTextColor(Color.WHITE); gravity = Gravity.CENTER_VERTICAL
@@ -360,21 +770,36 @@ class MainActivity : Activity() {
         sequencerInfo.addView(tempoReadout, LinearLayout.LayoutParams(0, dp(32), 1f))
         sequencerInfo.addView(tapTempoButton, LinearLayout.LayoutParams(dp(42), dp(30)))
         sequencerInfo.addView(sequencerButton("SEQ") { showSequencerSetup() }, LinearLayout.LayoutParams(dp(48), dp(30)))
-        root.addView(sequencerInfo)
-
-        val padGrid = GridLayout(this).apply { columnCount = 4; rowCount = 4; useDefaultMargins = false }
+        root.addView(sequencerInfo, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(27)).apply {
+            topMargin = dp(2); bottomMargin = dp(2)
+        })
+        root.addView(cockpitRule("SOUND MATRIX  /  8 MELODIC + 8 DRUM", "03"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
+        val padGrid = GridLayout(this).apply {
+            columnCount = 4
+            rowCount = 4
+            useDefaultMargins = false
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
+        }
         for (index in 0 until 16) {
             val pad = Button(this).apply {
-                textSize = 17f; setTextColor(Color.WHITE)
+                textSize = 15f; setTextColor(Color.WHITE)
                 setBackgroundColor(Color.rgb(48, 48, 48)); isAllCaps = false
                 minHeight = 0; minimumHeight = 0
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, 0)
                 layoutParams = GridLayout.LayoutParams().apply {
-                    width = 0; height = dp(76)
+                    width = 0; height = dp(64)
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                     rowSpec = GridLayout.spec(GridLayout.UNDEFINED)
-                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                    setMargins(dp(2), dp(2), dp(2), dp(2))
                 }
-                text = (index + 1).toString().padStart(2, '0') + if (index < 8) " M" else " D"
+                text = (index + 1).toString().padStart(2, '0') + "\n" + if (index < 8) "MEL" else "DRM"
+                typeface = Typeface.create("monospace", Typeface.BOLD)
+                letterSpacing = 0.015f
+                setLineSpacing(0f, 0.94f)
                 setOnClickListener {
                     when (armedControl) {
                         "FX" -> {
@@ -489,12 +914,44 @@ class MainActivity : Activity() {
             padButtons[index] = pad
             padGrid.addView(pad)
         }
-        root.addView(padGrid)
+        val controlBank = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = instrumentSurface(panelBackground, Color.WHITE)
+        }
+        functionControls.removeAllViews()
+        sequencerControls.removeAllViews()
+        val bankButtons = listOf(
+            soundControlButton, recordControlButton, fxControlButton, sliceControlButton,
+            patternControlButton, writeControlButton, copyControlButton, playControlButton
+        )
+        bankButtons.forEachIndexed { index, control ->
+            control.textSize = 9f
+            controlBank.addView(control, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            ).apply {
+                if (index > 0) topMargin = dp(2)
+            })
+        }
+        val performanceDeck = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        performanceDeck.addView(padGrid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = dp(4)
+        })
+        performanceDeck.addView(controlBank, LinearLayout.LayoutParams(dp(76), dp(280)))
+        root.addView(performanceDeck, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(3) })
 
+        root.addView(cockpitRule("VOICE / TONE PARAMETERS", "04"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
         val tonePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(6), dp(3), dp(6), dp(3))
-            setBackgroundColor(Color.rgb(29, 29, 29))
+            setPadding(dp(7), dp(3), dp(7), dp(3))
+            background = instrumentSurface(panelBackground)
         }
         val modeHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         toneModeButton = Button(this).apply {
@@ -524,6 +981,8 @@ class MainActivity : Activity() {
         modeHeader.addView(trimModeButton, LinearLayout.LayoutParams(dp(52), dp(28)).apply { rightMargin = dp(5) })
         modeHeader.addView(toneTitle, LinearLayout.LayoutParams(0, dp(20), 1f))
         tonePanel.addView(modeHeader, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)))
+        tonePanel.addView(View(this).apply { setBackgroundColor(instrumentEdge) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { bottomMargin = dp(2) })
 
         fun toneRow(label: String, slider: SeekBar, value: TextView): LinearLayout {
             return LinearLayout(this).apply {
@@ -613,19 +1072,31 @@ class MainActivity : Activity() {
         })
         tonePanel.addView(toneRow("A  PITCH", pitchSlider, pitchValue))
         tonePanel.addView(toneRow("B  VOLUME", volumeSlider, volumeValue))
-        root.addView(tonePanel)
+        root.addView(tonePanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(3)
+        })
 
         padStatus = TextView(this).apply {
-            text = "SELECTED PAD: 01"; textSize = 11f; setTextColor(Color.LTGRAY)
-            typeface = Typeface.MONOSPACE; setPadding(0, dp(2), 0, 0)
+            text = "SELECTED PAD: 01"
+            textSize = 9f
+            setTextColor(instrumentAmber)
+            typeface = Typeface.MONOSPACE
+            maxLines = 1
+            setPadding(dp(5), 0, dp(5), 0)
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
         }
-        root.addView(padStatus)
+        root.addView(padStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(17)))
         sampleStatus = TextView(this).apply {
-            text = "STARTER BANK: 8 MELODIC  /  8 DRUM"; textSize = 11f
-            setTextColor(Color.LTGRAY); typeface = Typeface.MONOSPACE
-            setPadding(0, dp(2), 0, dp(2))
+            text = "STARTER BANK: 8 MELODIC  /  8 DRUM"
+            textSize = 9f
+            setTextColor(instrumentMuted)
+            typeface = Typeface.MONOSPACE
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(5), 0, dp(5), 0)
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
         }
-        root.addView(sampleStatus)
+        root.addView(sampleStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(17)))
 
         micButton = recordControlButton
 
@@ -646,17 +1117,21 @@ class MainActivity : Activity() {
         importButton = compactButton("IMPORT AUDIO", ::chooseAudioFile)
         sampleManagerButton = compactButton("SAMPLES") { showSampleManager() }
         performanceRecordButton = compactButton("PERF REC") { togglePerformanceRecording() }
-        sampleActions.addView(importButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(2) })
+        sampleActions.addView(importButton, LinearLayout.LayoutParams(0, dp(30), 1f).apply { rightMargin = dp(2) })
         sampleActions.addView(sampleManagerButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
-        sampleActions.addView(performanceRecordButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(2) })
-        root.addView(sampleActions)
+        sampleActions.addView(performanceRecordButton, LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(2) })
+        root.addView(sampleActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32)).apply { topMargin = dp(2) })
 
         audioStatus = TextView(this).apply {
-            text = "AUDIO: CHECKING…"; textSize = 10f; setTextColor(Color.LTGRAY)
-            typeface = Typeface.MONOSPACE; gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(2), 0, dp(2))
+            text = "AUDIO: CHECKING…"
+            textSize = 9f
+            setTextColor(instrumentTeal)
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), 0, dp(5), 0)
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
         }
-        root.addView(audioStatus)
+        root.addView(audioStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(15)))
         val audioControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         startAudioButton = compactButton("START AUDIO") {
             audioDesired = true
@@ -672,8 +1147,9 @@ class MainActivity : Activity() {
         }
         audioControls.addView(startAudioButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(3) })
         audioControls.addView(stopAudioButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(3) })
-        root.addView(audioControls)
+        // Audio start/stop controls are intentionally omitted from the performance face.
         setContentView(root)
+        styleInstrumentTree(root)
 
         val restored = try {
             if (autosaveFile.exists()) {
@@ -688,9 +1164,12 @@ class MainActivity : Activity() {
         nativeSetRetriggerMode(getSharedPreferences("pd24_settings", MODE_PRIVATE).getBoolean("retrigger_mode", false))
         nativeSetTempo(tempoBpm)
         refreshToneControls()
+        refreshPadVisuals()
+        refreshControlState()
         val started = nativeStart()
         refreshAudioStatus(!started)
         updateSampleCount()
+        updatePerformanceDisplay()
         projectPersistenceReady = true
         if (!restored) scheduleProjectAutosave(500)
         uiHandler.post(stepIndicatorUpdater)
@@ -1164,6 +1643,7 @@ class MainActivity : Activity() {
                 if (sequencerEditMode) syncPatternStepsFromNative(currentPattern)
                 stepReadout.text = "STEP -- / 16"
             }
+            updatePerformanceDisplay()
             uiHandler.postDelayed(this, 50)
         }
     }
@@ -1631,23 +2111,27 @@ class MainActivity : Activity() {
             padButtons[index]?.apply {
                 if (sliceMode) {
                     text = "SL " + (index + 1).toString().padStart(2, '0')
-                    setBackgroundColor(if (index == lastTriggeredSlice) Color.rgb(105, 125, 140) else Color.rgb(48, 48, 48))
+                    background = instrumentSurface(if (index == lastTriggeredSlice) instrumentAmber else buttonBackground)
                 } else if (sequencerEditMode && !sequencerPlaying) {
                     val hasLock = stepParameterLocks[currentPattern][selectedPad][index].mask != 0
-                    text = (index + 1).toString().padStart(2, '0') + if (hasLock) " *" else ""
+                    text = (index + 1).toString().padStart(2, '0') + if (hasLock) "  *" else ""
                     val isActiveStep = patternSteps[currentPattern][selectedPad][index]
                     val isPlayhead = sequencerPlaying && nativeGetCurrentStep() == index
-                    setBackgroundColor(
-                        when {
-                            isPlayhead && isActiveStep -> Color.rgb(210, 210, 210)
-                            isPlayhead -> Color.rgb(95, 125, 145)
-                            isActiveStep -> Color.rgb(115, 115, 115)
-                            else -> Color.rgb(48, 48, 48)
-                        }
-                    )
+                    val stepColor = when {
+                        isPlayhead && isActiveStep -> instrumentAmber
+                        isPlayhead -> instrumentTeal
+                        isActiveStep -> Color.rgb(91, 105, 91)
+                        else -> buttonBackground
+                    }
+                    background = instrumentSurface(stepColor)
                 } else {
-                    text = (index + 1).toString().padStart(2, '0') + if (index < 8) " M" else " D"
-                    setBackgroundColor(if (index == selectedPad) Color.rgb(82, 82, 82) else Color.rgb(48, 48, 48))
+                    text = (index + 1).toString().padStart(2, '0') + "\n" + if (index < 8) "MEL" else "DRM"
+                    val padColor = when {
+                        index == selectedPad -> instrumentAmber
+                        index < 8 -> Color.rgb(30, 48, 49)
+                        else -> Color.rgb(35, 43, 49)
+                    }
+                    background = instrumentSurface(padColor)
                 }
             }
         }
@@ -1656,9 +2140,9 @@ class MainActivity : Activity() {
     private fun refreshToneControls() {
         val modeName = when { filterMode -> "FILTER"; trimMode -> "TRIM"; else -> "TONE" }
         toneTitle.text = "$modeName  /  SOUND ${String.format(Locale.US, "%02d", selectedPad + 1)}"
-        toneModeButton.setBackgroundColor(if (!filterMode && !trimMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
-        filterModeButton.setBackgroundColor(if (filterMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
-        trimModeButton.setBackgroundColor(if (trimMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
+        setInstrumentButton(toneModeButton, !filterMode && !trimMode)
+        setInstrumentButton(filterModeButton, filterMode, instrumentTeal)
+        setInstrumentButton(trimModeButton, trimMode, instrumentAmber)
         if (filterMode) {
             pitchSlider.max = 1000
             volumeSlider.max = 950
@@ -1704,22 +2188,18 @@ class MainActivity : Activity() {
     }
 
     private fun refreshControlState() {
-        soundControlButton.setBackgroundColor(
-            if (armedControl == "SOUND") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48)
-        )
-        recordControlButton.setBackgroundColor(
-            if (armedControl == "RECORD") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48)
-        )
-        fxControlButton.setBackgroundColor(if (armedControl == "FX") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        setInstrumentButton(soundControlButton, armedControl == "SOUND", instrumentTeal)
+        setInstrumentButton(recordControlButton, armedControl == "RECORD", instrumentAmber)
+        setInstrumentButton(fxControlButton, armedControl == "FX", instrumentAmber)
         sliceControlButton.text = if (sliceMode) "EXIT SLICE" else "SLICE"
-        sliceControlButton.setBackgroundColor(if (sliceMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
+        setInstrumentButton(sliceControlButton, sliceMode, instrumentTeal)
         sliceControlButton.isEnabled = sliceMode || selectedPad >= 8
         sliceControlButton.alpha = if (sliceControlButton.isEnabled) 1f else 0.45f
-        patternControlButton.setBackgroundColor(if (armedControl == "PATTERN") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
-        copyControlButton.setBackgroundColor(if (armedControl == "COPY_PATTERN") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
-        writeControlButton.setBackgroundColor(if (sequencerEditMode) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        setInstrumentButton(patternControlButton, armedControl == "PATTERN", instrumentTeal)
+        setInstrumentButton(copyControlButton, armedControl == "COPY_PATTERN", instrumentTeal)
+        setInstrumentButton(writeControlButton, sequencerEditMode, instrumentAmber)
         playControlButton.text = if (sequencerPlaying) "STOP" else "PLAY"
-        playControlButton.setBackgroundColor(if (sequencerPlaying) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        setInstrumentButton(playControlButton, sequencerPlaying, instrumentAmber)
         if (armedControl == "FX") sampleStatus.text = "FX SELECT: TAP A NUMBERED PAD"
         if (armedControl == "SOUND") sampleStatus.text = "SOUND SELECT: TAP A PAD"
         if (armedControl == "RECORD") sampleStatus.text = "RECORD: TAP A PAD TO SAMPLE"

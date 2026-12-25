@@ -25,6 +25,7 @@ std::atomic<uint32_t> gRecordWriteIndex{0};
 std::atomic<uint32_t> gRecordReadIndex{0};
 static_assert(std::atomic<uint32_t>::is_always_lock_free, "Recording indices must be lock-free on every supported ABI");
 std::atomic<bool> gRecordingActive{false};
+std::atomic<float> gOutputPeak{0.0f};
 std::atomic<bool> gRecordingOverflow{false};
 std::atomic<int> gRecordingCallbacksInFlight{0};
 constexpr float kLimiterThreshold = 0.90f;
@@ -186,6 +187,7 @@ public:
         const bool captureOutput = gRecordingActive.load(std::memory_order_seq_cst);
         if (!captureOutput) gRecordingCallbacksInFlight.fetch_sub(1, std::memory_order_seq_cst);
         uint32_t recordWrite = gRecordWriteIndex.load(std::memory_order_relaxed);
+        float blockOutputPeak = 0.0f;
 
         const int liveEffect = gPendingEffect.exchange(0, std::memory_order_acq_rel);
         if (liveEffect > 0) gActiveEffect.store(liveEffect, std::memory_order_release);
@@ -401,6 +403,7 @@ public:
             delayWriteIndex_ = (delayWriteIndex_ + 1) % lookaheadFrames;
             output[frame * 2] = outputSample;
             output[frame * 2 + 1] = outputSample;
+            blockOutputPeak = std::max(blockOutputPeak, std::abs(outputSample));
             if (captureOutput && gRecordingActive.load(std::memory_order_relaxed)) {
                 const uint32_t recordRead = gRecordReadIndex.load(std::memory_order_acquire);
                 if (recordWrite - recordRead < kRecordCapacityFrames) {
@@ -414,6 +417,7 @@ public:
                 }
             }
         }
+        gOutputPeak.store(blockOutputPeak, std::memory_order_relaxed);
         if (captureOutput) {
             gRecordWriteIndex.store(recordWrite, std::memory_order_release);
             gRecordingCallbacksInFlight.fetch_sub(1, std::memory_order_release);
@@ -740,6 +744,11 @@ Java_com_pd24gp_MainActivity_nativeReadRecordedFrames(JNIEnv* env, jclass, jfloa
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_pd24gp_MainActivity_nativeRecordingOverflow(JNIEnv*, jclass) {
     return gRecordingOverflow.load(std::memory_order_acquire) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_pd24gp_MainActivity_nativeGetOutputLevel(JNIEnv*, jclass) {
+    return gOutputPeak.load(std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
