@@ -725,6 +725,8 @@ class MainActivity : Activity() {
         nativeSetRetriggerMode(getSharedPreferences("pd24_settings", MODE_PRIVATE).getBoolean("retrigger_mode", false))
         nativeSetTempo(tempoBpm)
         refreshToneControls()
+        refreshPadVisuals()
+        refreshControlState()
         val started = nativeStart()
         refreshAudioStatus(!started)
         updateSampleCount()
