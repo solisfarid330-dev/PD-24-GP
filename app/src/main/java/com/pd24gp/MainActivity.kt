@@ -366,8 +366,9 @@ class MainActivity : Activity() {
                     line(canvas, 8f, 16f, split - 5f, 16f, warm, 1f)
                 }
             }
+            drawRaceBackdrop(canvas, 7f, h * 0.20f, split - 12f, h * 0.72f, accent, warm)
             drawSpriteCar(canvas, 7f, h * 0.20f, split - 12f, h * 0.72f, warm)
-            text(canvas, arrayOf("2022–26  /  GROUND EFFECT", "2000–05  /  V10", "1980s  /  TURBO", "1958–63  /  CLASSIC")[era],
+            text(canvas, arrayOf("MODERN  /  2022–26", "EARLY 2000s  /  V10", "1980s  /  TURBO", "CLASSIC  /  1958–63")[era],
                 split * 0.5f, h - 5f, 6f, ink, false, Paint.Align.CENTER)
 
             // Right-hand telemetry: quiet, readable and tied to sampler state.
@@ -405,15 +406,26 @@ class MainActivity : Activity() {
         }
 
         private fun drawTrackMap(canvas: Canvas, cx: Float, cy: Float, ww: Float, hh: Float, accent: Int) {
-            val path = android.graphics.Path()
-            path.moveTo(cx - ww * 0.45f, cy - hh * 0.15f)
-            path.cubicTo(cx - ww * 0.15f, cy - hh * 0.8f, cx + ww * 0.55f, cy - hh * 0.65f, cx + ww * 0.35f, cy - hh * 0.1f)
-            path.cubicTo(cx + ww * 0.15f, cy + hh * 0.55f, cx - ww * 0.55f, cy + hh * 0.55f, cx - ww * 0.35f, cy + hh * 0.15f)
-            path.cubicTo(cx - ww * 0.2f, cy - hh * 0.05f, cx + ww * 0.05f, cy + hh * 0.2f, cx + ww * 0.35f, cy + hh * 0.05f)
-            p.reset(); p.isAntiAlias = true; p.color = Color.argb(65, 220, 230, 220); p.strokeWidth = maxOf(2f, ww * 0.10f); p.style = Paint.Style.STROKE
+            val path = android.graphics.Path().apply {
+                moveTo(cx - ww * .42f, cy + hh * .18f)
+                cubicTo(cx - ww * .58f, cy - hh * .35f, cx - ww * .38f, cy - hh * .58f, cx - ww * .08f, cy - hh * .48f)
+                cubicTo(cx + ww * .18f, cy - hh * .40f, cx + ww * .16f, cy - hh * .12f, cx + ww * .43f, cy - hh * .20f)
+                cubicTo(cx + ww * .65f, cy - hh * .28f, cx + ww * .55f, cy + hh * .12f, cx + ww * .34f, cy + hh * .22f)
+                cubicTo(cx + ww * .12f, cy + hh * .34f, cx + ww * .02f, cy + hh * .56f, cx - ww * .25f, cy + hh * .42f)
+                cubicTo(cx - ww * .52f, cy + hh * .30f, cx - ww * .18f, cy + hh * .04f, cx + ww * .04f, cy + hh * .12f)
+                cubicTo(cx + ww * .20f, cy + hh * .18f, cx + ww * .12f, cy + hh * .28f, cx - ww * .05f, cy + hh * .25f)
+            }
+            p.reset(); p.isAntiAlias = true; p.color = Color.argb(45, 220, 230, 220)
+            p.strokeWidth = maxOf(5f, ww * .15f); p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
             canvas.drawPath(path, p)
-            p.color = accent; p.strokeWidth = 1.2f; canvas.drawPath(path, p)
-            circle(canvas, cx - ww * 0.45f, cy - hh * 0.15f, 2f, color(1))
+            p.color = accent; p.strokeWidth = 1.5f; canvas.drawPath(path, p)
+            val measure = android.graphics.PathMeasure(path, false)
+            val pos = FloatArray(2)
+            val tan = FloatArray(2)
+            val progress = ((SystemClock.elapsedRealtime() % 18000L) / 18000f)
+            measure.getPosTan(measure.length * progress, pos, tan)
+            circle(canvas, pos[0], pos[1], 3f, color(1), Color.WHITE)
+            text(canvas, "GP CIRCUIT", cx, cy + hh * .78f, 5f, color(2), true, Paint.Align.CENTER)
         }
 
         private fun drawRpmMeter(canvas: Canvas, cx: Float, cy: Float, radius: Float, amount: Float,
@@ -440,53 +452,66 @@ class MainActivity : Activity() {
             }
         }
 
+        private fun drawRaceBackdrop(canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
+                                      accent: Int, warm: Int) {
+            val horizon = top + height * .47f
+            polygon(canvas, floatArrayOf(left, top, left + width, top, left + width, top + height, left, top + height), Color.rgb(17, 31, 25))
+            polygon(canvas, floatArrayOf(left, top + height * .08f, left + width, top + height * .08f, left + width, horizon, left, horizon), Color.rgb(31, 39, 39))
+            for (i in 0..10) {
+                val x = left + width * i / 10f
+                line(canvas, x, top + height * .18f, x, horizon - 2f, Color.argb(35, 220, 220, 210), .7f)
+            }
+            polygon(canvas, floatArrayOf(left - 5f, horizon, left + width + 5f, horizon, left + width + 10f, top + height, left - 10f, top + height), Color.rgb(48, 51, 51))
+            line(canvas, left, horizon + 3f, left + width, horizon + 3f, Color.rgb(210, 205, 185), 1.2f)
+            line(canvas, left - 4f, top + height * .92f, left + width + 4f, top + height * .92f, Color.rgb(210, 205, 185), 1.2f)
+            for (i in 0 until 18) {
+                val x1 = left + width * i / 18f
+                val x2 = left + width * (i + 1) / 18f
+                line(canvas, x1, top + height * .91f, x2, top + height * .91f, if (i % 2 == 0) warm else Color.WHITE, 2.4f)
+            }
+            val phase = (SystemClock.elapsedRealtime() / 1000f * (1.2f + smoothedLevel * 3f)) % 1f
+            for (i in 0..5) {
+                val x = left + width * ((i / 6f + phase) % 1f)
+                line(canvas, x, top + height * .84f, x + width * .035f, top + height * .84f, Color.argb(150, 220, 220, 210), 1f)
+            }
+            if (era == 3) line(canvas, left, horizon - 5f, left + width, horizon - 5f, warm, 1.2f)
+            else for (i in 0..7) {
+                val x = left + width * i / 7f
+                line(canvas, x, top + height * .12f, x + 3f, top + height * .12f, accent, 1.1f)
+            }
+        }
+
         private fun drawSpriteCar(canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
                                   wheelAccent: Int) {
             val sprites = carSprites
             val t = SystemClock.elapsedRealtime() / 1000f
-            val passPhase = (t % 8.5f) / 2.8f
-
-            // Traffic uses a different era sprite and remains behind the selected car.
-            if (sprites != null && passPhase < 1f) {
-                val rivalIndex = (era + 1) % sprites.size
-                val rival = sprites[rivalIndex]
-                val rivalW = width * 0.46f
-                val rivalH = rivalW * rival.height / rival.width
-                val rivalX = left - width * 0.28f + width * 1.18f * passPhase
-                val rivalY = top + height * 0.59f + kotlin.math.sin(t * 4f) * 1.5f
-                p.reset()
-                p.isAntiAlias = true
-                p.alpha = 155
-                p.isFilterBitmap = true
-                canvas.drawBitmap(rival, null, RectF(rivalX, rivalY, rivalX + rivalW, rivalY + rivalH), p)
-            }
-
             if (sprites == null || sprites.size != 4) {
-                // Fail visibly rather than silently reverting to the old drawn car.
-                text(canvas, "CAR SPRITES NOT LOADED", left + width * 0.5f,
-                    top + height * 0.55f, 8f, wheelAccent, true, Paint.Align.CENTER)
+                text(canvas, "CAR SPRITES NOT LOADED", left + width * .5f, top + height * .55f, 8f, wheelAccent, true, Paint.Align.CENTER)
                 return
             }
-
             val car = sprites[era]
-            val carW = minOf(width * 0.99f, height * 2.65f)
+            val carW = minOf(width * .99f, height * 2.65f)
             val carH = carW * car.height / car.width
-            val brake = (previousLevel - smoothedLevel).coerceIn(0f, 0.32f)
+            val brake = (previousLevel - smoothedLevel).coerceIn(0f, .32f)
             val bounce = -smoothedLevel * 2.2f + brake * 5f
-            val turn = kotlin.math.sin(t * 0.72f) * 1.1f
-            val x = left + (width - carW) * 0.5f
-            val y = top + (height - carH) * 0.52f + bounce
-
+            val turn = kotlin.math.sin(t * .72f) * (0.5f + smoothedLevel * .8f)
+            val x = left + (width - carW) * .5f
+            val y = top + height * .61f - carH * .50f + bounce
+            val cycle = (t % 12f) / 12f
+            if (cycle < .42f) {
+                val q = cycle / .42f
+                val eased = q * q * (3f - 2f * q)
+                val rivalW = carW * (if (q < .5f) .58f + q * .30f else .88f - (q - .5f) * .34f)
+                val rivalH = rivalW * car.height / car.width
+                val rivalX = left - carW * .62f + width * 1.62f * eased
+                val rivalY = y + carH * .22f + kotlin.math.sin(t * 5f) * .8f
+                p.reset(); p.isAntiAlias = true; p.isFilterBitmap = true; p.alpha = 205
+                canvas.drawBitmap(car, null, RectF(rivalX, rivalY, rivalX + rivalW, rivalY + rivalH), p)
+            }
             canvas.save()
-            canvas.rotate(turn, x + carW * 0.5f, y + carH * 0.72f)
-            p.reset()
-            p.isAntiAlias = true
-            p.isFilterBitmap = true
-            p.alpha = 255
+            canvas.rotate(turn, x + carW * .5f, y + carH * .72f)
+            p.reset(); p.isAntiAlias = true; p.isFilterBitmap = true; p.alpha = 255
             canvas.drawBitmap(car, null, RectF(x, y, x + carW, y + carH), p)
-
-            // Wheels are part of the approved car artwork. Do not draw any
-            // procedural circles, hubs or spokes over the sprite.
             canvas.restore()
             previousLevel = smoothedLevel
         }
