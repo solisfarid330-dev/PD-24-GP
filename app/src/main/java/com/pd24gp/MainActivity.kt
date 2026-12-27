@@ -375,7 +375,7 @@ class MainActivity : Activity() {
             // or resizes when the selected car changes.
             val rx = split + 7f
             val rw = w - rx - 7f
-            text(canvas, "SOUND ACTIVITY", rx, 12f, 7f, ink, true)
+            text(canvas, arrayOf("ERS OUTPUT / SOUND ACTIVITY", "RPM / SOUND ACTIVITY", "BOOST / SOUND ACTIVITY", "RPM / SOUND ACTIVITY")[era], rx, 12f, 6f, ink, true)
             line(canvas, rx, 16f, w - 7f, 16f, warm, 1.15f)
             val gaugeCx = rx + rw * .24f
             val gaugeCy = h * .405f
@@ -385,7 +385,7 @@ class MainActivity : Activity() {
             drawTrackMap(canvas, mapX, gaugeCy, rw * .49f, h * .35f, accent)
             val leftLabel = "PATTERN"
             val rightLabel = "SOUND SLOT"
-            val leftValue = "P" + pattern.toString().padStart(2, '0')
+            val leftValue = "P" + pattern.toString().padStart(2, '0') + "/16"
             val rightValue = "S" + gear.toString().padStart(2, '0')
             val bpmY = h * .755f
             line(canvas, rx + 2f, h * .625f, w - 8f, h * .625f, Color.argb(125, 190, 205, 200), .8f)
@@ -395,7 +395,7 @@ class MainActivity : Activity() {
             text(canvas, rightValue, rx + rw * .58f, bpmY + 12f, 13f, accent, true)
             val rowY = h * .91f
             line(canvas, rx, rowY - 12f, w - 7f, rowY - 12f, Color.argb(130, 190, 205, 200), .7f)
-            text(canvas, "VELOCITY / BPM", rx + 3f, rowY, 6f, warm, true)
+            text(canvas, "MPH", rx + 3f, rowY, 6f, warm, true)
             text(canvas, bpm.toString(), w - 8f, rowY, 8f, ink, true, Paint.Align.RIGHT)
             text(canvas, eraCode, rx + 3f, h - 5f, 5f, ink, false)
             canvas.restore()
@@ -467,7 +467,7 @@ class MainActivity : Activity() {
                         canvas.drawLine(cx + kotlin.math.cos(a).toFloat()*inner, cy + kotlin.math.sin(a).toFloat()*inner,
                             cx + kotlin.math.cos(a).toFloat()*outer, cy + kotlin.math.sin(a).toFloat()*outer, p)
                     }
-                    text(canvas, "SOUND", cx, cy - radius*.04f, maxOf(6f, radius*.24f), ink, true, Paint.Align.CENTER)
+                    text(canvas, "ERS", cx, cy - radius*.04f, maxOf(6f, radius*.24f), ink, true, Paint.Align.CENTER)
                     text(canvas, "ACTIVITY", cx, cy + radius*.28f, 4.8f, warm, true, Paint.Align.CENTER)
                 }
                 1 -> {
@@ -487,7 +487,7 @@ class MainActivity : Activity() {
                         if(i%2==0) text(canvas,(i).toString(),cx+kotlin.math.cos(a).toFloat()*radius*1.34f,
                             cy+kotlin.math.sin(a).toFloat()*radius*1.34f+2f,5f,ink,true,Paint.Align.CENTER)
                     }
-                    text(canvas,"SOUND",cx,cy+radius*.10f,maxOf(7f,radius*.28f),ink,true,Paint.Align.CENTER)
+                    text(canvas,"RPM",cx,cy+radius*.10f,maxOf(7f,radius*.28f),ink,true,Paint.Align.CENTER)
                     text(canvas,"ACTIVITY",cx,cy+radius*.38f,4.8f,warm,true,Paint.Align.CENTER)
                 }
                 2 -> {
@@ -511,7 +511,7 @@ class MainActivity : Activity() {
                     line(canvas,cx,cy,cx+kotlin.math.cos(needle).toFloat()*radius*.72f,
                         cy+kotlin.math.sin(needle).toFloat()*radius*.72f,Color.rgb(230,75,48),1.7f)
                     circle(canvas,cx,cy,maxOf(2f,radius*.07f),warm,ink)
-                    text(canvas,"SOUND",cx,cy+radius*.38f,maxOf(7f,radius*.27f),ink,true,Paint.Align.CENTER)
+                    text(canvas,"BOOST",cx,cy+radius*.38f,maxOf(7f,radius*.27f),ink,true,Paint.Align.CENTER)
                     text(canvas,"ACTIVITY",cx,cy+radius*.60f,4.8f,warm,true,Paint.Align.CENTER)
                 }
                 else -> {
@@ -536,7 +536,7 @@ class MainActivity : Activity() {
                     line(canvas,cx,cy,cx+kotlin.math.cos(needle).toFloat()*radius*.73f,
                         cy+kotlin.math.sin(needle).toFloat()*radius*.73f,Color.rgb(150,45,35),1.25f)
                     circle(canvas,cx,cy,maxOf(2f,radius*.055f),Color.rgb(70,58,40))
-                    text(canvas,"SOUND",cx,cy+radius*.36f,maxOf(7f,radius*.25f),Color.rgb(62,52,38),true,Paint.Align.CENTER)
+                    text(canvas,"RPM",cx,cy+radius*.36f,maxOf(7f,radius*.25f),Color.rgb(62,52,38),true,Paint.Align.CENTER)
                     text(canvas,"ACTIVITY",cx,cy+radius*.57f,4.8f,Color.rgb(95,65,42),true,Paint.Align.CENTER)
                 }
             }
@@ -575,31 +575,46 @@ class MainActivity : Activity() {
             val carW = minOf(width * .68f, height * 2.65f)
             val carH = carW * car.height / car.width
             val laneY = top + height * .69f
-            val x = left + width * .16f
-            val y = laneY - carH * .55f - smoothedLevel * .7f
-            // A true side-by-side rival: close, almost full-size, and using the same era art.
+            // A visible repeating drive cycle: the lead car surges forward, eases
+            // under braking, and leans slightly through the circuit's turns.
+            val drivePhase = (sin(t * .82f) * .5f + .5f)
+            val throttle = (0.28f + drivePhase * .72f)
+            val braking = (sin(t * .82f + 2.1f) * .5f + .5f)
+            val cornering = sin(t * .43f)
+            val x = left + width * (.055f + .19f * drivePhase)
+            val suspension = sin(t * 5.4f) * (0.45f + smoothedLevel * 1.15f)
+            val pitch = (throttle - braking) * 1.5f
+            val y = laneY - carH * .55f - suspension - smoothedLevel * 1.2f
+            // Scrolling speed streaks make horizontal movement legible even when
+            // the sampled audio is quiet; they intensify during acceleration.
+            for (i in 0..4) {
+                val travel = ((t * (24f + throttle * 42f) + i * width * .23f) % (width * 1.15f))
+                val sx = left + travel - width * .10f
+                val sy = laneY - carH * (.18f + i * .115f)
+                line(canvas, sx, sy, sx - width * (.045f + throttle * .035f), sy,
+                    Color.argb((35 + throttle * 55f).toInt(), wheelAccent.red(), wheelAccent.green(), wheelAccent.blue()), .7f)
+            }
+            // Rival stays close and comparable in size, moving in the same direction
+            // with a small independent pace change rather than looking distant.
             val rivalW = carW * .94f
             val rivalH = rivalW * car.height / car.width
-            val phase = (t % 8f) / 8f
-            val offset = kotlin.math.sin(phase * 2f * PI.toFloat()) * width * .055f
-            // Keep the rival inside the clipped race bay. On narrow phones the
-            // preferred side-by-side interval can invert; coerceIn would then throw
-            // IllegalArgumentException during the very first frame and crash launch.
+            val offset = sin(t * .72f + 1.2f) * width * .055f
             val preferredMinX = left + width*.30f
             val preferredMaxX = left + width*.92f - rivalW
             val rivalMinX = minOf(preferredMinX, left + width - rivalW)
             val rivalMaxX = maxOf(rivalMinX, preferredMaxX)
             val rivalX = (x + carW*.58f + offset).coerceIn(rivalMinX, rivalMaxX)
-            val rivalY = laneY - rivalH*.98f
+            val rivalY = laneY - rivalH*.98f + sin(t * 4.6f + 1f) * .45f
             p.reset(); p.isAntiAlias=true; p.color=Color.argb(150,0,0,0)
             canvas.drawOval(RectF(rivalX+rivalW*.06f,rivalY+rivalH*.82f,rivalX+rivalW*.96f,rivalY+rivalH),p)
             p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=245
             canvas.drawBitmap(car,null,RectF(rivalX,rivalY,rivalX+rivalW,rivalY+rivalH),p)
             p.reset(); p.isAntiAlias=true; p.color=Color.argb(175,0,0,0)
             canvas.drawOval(RectF(x+carW*.06f,y+carH*.82f,x+carW*.96f,y+carH*1.02f),p)
-            // Artwork faces right; animation and passing stay horizontal.
+            // Artwork faces right. Chassis movement, pitch and cornering are animated
+            // independently so the car visibly accelerates, brakes and turns.
             canvas.save()
-            canvas.rotate(kotlin.math.sin(t*.7f)*.6f,x+carW*.5f,y+carH*.72f)
+            canvas.rotate(pitch + cornering * 1.35f,x+carW*.5f,y+carH*.72f)
             p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=255
             canvas.drawBitmap(car,null,RectF(x,y,x+carW,y+carH),p)
             canvas.restore()
