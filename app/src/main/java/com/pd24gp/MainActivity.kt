@@ -246,8 +246,11 @@ class MainActivity : Activity() {
                 require(sheet.width >= 640 && sheet.height >= 57) { "Car sprite sheet has unexpected dimensions" }
                 // Split the packed artwork into four independent bitmaps. Rendering now
                 // selects one complete car image, rather than drawing any legacy vector car.
+                // Artwork order in the packed sheet is Modern, V10, Classic, Turbo.
+                // Reorder the last two so the UI's era indices stay chronological.
+                val spriteSheetOrder = intArrayOf(0, 1, 3, 2)
                 carSprites = Array(4) { index ->
-                    val nativeSprite = Bitmap.createBitmap(sheet, index * 160, 0, 160, 57)
+                    val nativeSprite = Bitmap.createBitmap(sheet, spriteSheetOrder[index] * 160, 0, 160, 57)
                     // Preserve the approved silhouettes while giving Android a larger,
                     // filtered source bitmap for clean display on high-density screens.
                     Bitmap.createScaledBitmap(nativeSprite, 640, 228, true).also {
