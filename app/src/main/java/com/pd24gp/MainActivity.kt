@@ -383,21 +383,28 @@ class MainActivity : Activity() {
             drawEraGauge(canvas, era, gaugeCx, gaugeCy, gaugeRadius, smoothedLevel, accent, warm, ink)
             val mapX = rx + rw * .73f
             drawTrackMap(canvas, mapX, gaugeCy, rw * .49f, h * .35f, accent)
-            val leftLabel = "PATTERN"
-            val rightLabel = "SOUND SLOT"
-            val leftValue = "P" + pattern.toString().padStart(2, '0') + "/16"
-            val rightValue = "S" + gear.toString().padStart(2, '0')
-            val bpmY = h * .755f
-            line(canvas, rx + 2f, h * .625f, w - 8f, h * .625f, Color.argb(125, 190, 205, 200), .8f)
-            text(canvas, leftLabel, rx + 3f, bpmY - 9f, 5.7f, ink, true)
-            text(canvas, leftValue, rx + 3f, bpmY + 12f, 13f, warm, true)
-            text(canvas, rightLabel, rx + rw * .58f, bpmY - 9f, 5.7f, ink, true)
-            text(canvas, rightValue, rx + rw * .58f, bpmY + 12f, 13f, accent, true)
-            val rowY = h * .91f
-            line(canvas, rx, rowY - 12f, w - 7f, rowY - 12f, Color.argb(130, 190, 205, 200), .7f)
-            text(canvas, "MPH", rx + 3f, rowY, 6f, warm, true)
-            text(canvas, bpm.toString(), w - 8f, rowY, 8f, ink, true, Paint.Align.RIGHT)
-            text(canvas, eraCode, rx + 3f, h - 5f, 5f, ink, false)
+            // Three equal telemetry readouts share one baseline and one type scale.
+            // SPEED is the sampler tempo expressed in the GP display's MPH metaphor;
+            // SOUND identifies the currently selected sampler pad; POSITION is pattern / 16.
+            val columnWidth = rw / 3f
+            val labelY = h * .735f
+            val valueY = h * .835f
+            val centers = floatArrayOf(
+                rx + columnWidth * .5f,
+                rx + columnWidth * 1.5f,
+                rx + columnWidth * 2.5f
+            )
+            val labels = arrayOf("SPEED", "SOUND", "POSITION")
+            val values = arrayOf(
+                "$bpm MPH",
+                "S" + gear.toString().padStart(2, '0'),
+                pattern.toString().padStart(2, '0') + "/16"
+            )
+            for (i in 0..2) {
+                text(canvas, labels[i], centers[i], labelY, 5.4f, ink, true, Paint.Align.CENTER)
+                text(canvas, values[i], centers[i], valueY, 8f,
+                    if (i == 1) accent else warm, true, Paint.Align.CENTER)
+            }
             canvas.restore()
             if (isAttachedToWindow) postInvalidateOnAnimation()
         }
