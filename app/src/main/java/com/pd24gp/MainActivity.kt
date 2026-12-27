@@ -458,7 +458,7 @@ class MainActivity : Activity() {
             val pos = FloatArray(2); val tan = FloatArray(2)
             val progress = ((SystemClock.elapsedRealtime() % 14000L) / 14000f)
             measure.getPosTan(measure.length * progress, pos, tan)
-            circle(canvas, pos[0], pos[1], maxOf(2.8f, hh*.045f), warmColor(), Color.WHITE)
+            circle(canvas, pos[0], pos[1], maxOf(2.8f, hh*.045f), color(1), Color.WHITE)
             text(canvas, "GP CIRCUIT", cx, bottom - 3f, 4.7f, color(2), true, Paint.Align.CENTER)
         }
 
