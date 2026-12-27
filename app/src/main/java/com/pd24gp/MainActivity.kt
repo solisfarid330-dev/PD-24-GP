@@ -577,32 +577,29 @@ class MainActivity : Activity() {
                 text(canvas, "CAR SPRITES NOT LOADED", left + width*.5f, top + height*.6f, 8f, wheelAccent, true, Paint.Align.CENTER)
                 return
             }
+            // Restore Build #202's original relative car placement and movement.
             val car = sprites[era]
             val carW = minOf(width * .68f, height * 2.65f)
             val carH = carW * car.height / car.width
-
-            // Both cars now share one physical road plane. The bottom edge of each
-            // sprite is the tire-contact line, with a compact shadow immediately below.
-            val contactY = top + height * .795f
+            val laneY = top + height * .69f
             val drivePhase = (sin(t * .82f) * .5f + .5f)
-            val throttle = 0.28f + drivePhase * .72f
-            val braking = sin(t * .82f + 2.1f) * .5f + .5f
+            val throttle = (0.28f + drivePhase * .72f)
+            val braking = (sin(t * .82f + 2.1f) * .5f + .5f)
             val cornering = sin(t * .43f)
             val x = left + width * (.055f + .19f * drivePhase)
-            val suspension = sin(t * 5.4f) * (0.18f + smoothedLevel * .42f)
-            val pitch = (throttle - braking) * .65f
-            val y = contactY - carH - suspension - smoothedLevel * .35f
+            val suspension = sin(t * 5.4f) * (0.45f + smoothedLevel * 1.15f)
+            val pitch = (throttle - braking) * 1.5f
+            val y = laneY - carH * .55f - suspension - smoothedLevel * 1.2f
 
-            // Speed streaks remain behind the cars and above the road surface.
             for (i in 0..4) {
                 val travel = ((t * (24f + throttle * 42f) + i * width * .23f) % (width * 1.15f))
                 val sx = left + travel - width * .10f
-                val sy = contactY - carH * (.22f + i * .105f)
+                val sy = laneY - carH * (.18f + i * .115f)
                 line(canvas, sx, sy, sx - width * (.045f + throttle * .035f), sy,
                     Color.argb((35 + throttle * 55f).toInt(), Color.red(wheelAccent), Color.green(wheelAccent), Color.blue(wheelAccent)), .7f)
             }
 
-            // Rival remains close in size and occupies exactly the same track plane.
+            // Keep the rival's original vertical offset relative to the lead car.
             val rivalW = carW * .94f
             val rivalH = rivalW * car.height / car.width
             val offset = sin(t * .72f + 1.2f) * width * .055f
@@ -611,23 +608,22 @@ class MainActivity : Activity() {
             val rivalMinX = minOf(preferredMinX, left + width - rivalW)
             val rivalMaxX = maxOf(rivalMinX, preferredMaxX)
             val rivalX = (x + carW*.58f + offset).coerceIn(rivalMinX, rivalMaxX)
-            val rivalContactY = contactY
-            val rivalY = rivalContactY - rivalH
+            val rivalY = laneY - rivalH*.98f + sin(t * 4.6f + 1f) * .45f
 
-            // Ground shadows sit just beneath the tire line, not halfway up the body.
-            p.reset(); p.isAntiAlias=true; p.color=Color.argb(105,0,0,0)
-            canvas.drawOval(RectF(rivalX+rivalW*.08f,rivalContactY-1.0f,
-                rivalX+rivalW*.94f,rivalContactY+2.2f),p)
+            // Tighten each soft contact shadow toward the sprite's lower tire edge.
+            p.reset(); p.isAntiAlias=true; p.color=Color.argb(175,0,0,0)
+            canvas.drawOval(RectF(rivalX+rivalW*.08f,rivalY+rivalH*.925f,
+                rivalX+rivalW*.94f,rivalY+rivalH*.985f),p)
             p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=245
-            canvas.drawBitmap(car,null,RectF(rivalX,rivalY,rivalX+rivalW,rivalContactY),p)
+            canvas.drawBitmap(car,null,RectF(rivalX,rivalY,rivalX+rivalW,rivalY+rivalH),p)
 
-            p.reset(); p.isAntiAlias=true; p.color=Color.argb(125,0,0,0)
-            canvas.drawOval(RectF(x+carW*.06f,contactY-1.0f,
-                x+carW*.96f,contactY+2.5f),p)
+            p.reset(); p.isAntiAlias=true; p.color=Color.argb(190,0,0,0)
+            canvas.drawOval(RectF(x+carW*.06f,y+carH*.925f,
+                x+carW*.96f,y+carH*.985f),p)
 
-            // Rotate around the tire-contact line so animation does not lift the wheels.
+            // Preserve the original animation pivot and chassis motion.
             canvas.save()
-            canvas.rotate(pitch + cornering * .65f,x+carW*.5f,contactY)
+            canvas.rotate(pitch + cornering * 1.35f,x+carW*.5f,y+carH*.72f)
             p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=255
             canvas.drawBitmap(car,null,RectF(x,y,x+carW,y+carH),p)
             canvas.restore()
