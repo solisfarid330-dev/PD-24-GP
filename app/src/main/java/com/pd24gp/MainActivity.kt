@@ -610,10 +610,7 @@ class MainActivity : Activity() {
             val rivalX = (x + carW*.58f + offset).coerceIn(rivalMinX, rivalMaxX)
             val rivalY = laneY - rivalH*.98f + sin(t * 4.6f + 1f) * .45f
 
-            // Draw both cars first. The sprite sheet contains an opaque backing, so
-            // shadows drawn before the bitmaps are hidden (especially the lead-car shadow).
-            // Render contact shadows last, overlapping the lower sprite edge slightly so
-            // they visibly meet the tires instead of appearing detached beneath the cars.
+            // Draw both cars without artificial drop shadows.
             p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=245
             canvas.drawBitmap(car,null,RectF(rivalX,rivalY,rivalX+rivalW,rivalY+rivalH),p)
 
@@ -623,15 +620,6 @@ class MainActivity : Activity() {
             p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=255
             canvas.drawBitmap(car,null,RectF(x,y,x+carW,y+carH),p)
             canvas.restore()
-
-            // Contact patches: centered on each car's own lower edge, with a small
-            // overlap into the sprite to eliminate the visible air gap.
-            p.reset(); p.isAntiAlias=true; p.color=Color.argb(125,0,0,0)
-            canvas.drawOval(RectF(rivalX+rivalW*.12f,rivalY+rivalH*.975f,
-                rivalX+rivalW*.90f,rivalY+rivalH*1.035f),p)
-            p.reset(); p.isAntiAlias=true; p.color=Color.argb(145,0,0,0)
-            canvas.drawOval(RectF(x+carW*.10f,y+carH*.975f,
-                x+carW*.92f,y+carH*1.035f),p)
             previousLevel = smoothedLevel
         }
 
