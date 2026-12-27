@@ -612,14 +612,14 @@ class MainActivity : Activity() {
 
             // Tighten each soft contact shadow toward the sprite's lower tire edge.
             p.reset(); p.isAntiAlias=true; p.color=Color.argb(175,0,0,0)
-            canvas.drawOval(RectF(rivalX+rivalW*.08f,rivalY+rivalH*.925f,
-                rivalX+rivalW*.94f,rivalY+rivalH*.985f),p)
+            canvas.drawOval(RectF(rivalX+rivalW*.08f,rivalY+rivalH*.985f,
+                rivalX+rivalW*.94f,rivalY+rivalH*1.025f),p)
             p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=245
             canvas.drawBitmap(car,null,RectF(rivalX,rivalY,rivalX+rivalW,rivalY+rivalH),p)
 
             p.reset(); p.isAntiAlias=true; p.color=Color.argb(190,0,0,0)
-            canvas.drawOval(RectF(x+carW*.06f,y+carH*.925f,
-                x+carW*.96f,y+carH*.985f),p)
+            canvas.drawOval(RectF(x+carW*.06f,y+carH*.985f,
+                x+carW*.96f,y+carH*1.025f),p)
 
             // Preserve the original animation pivot and chassis motion.
             canvas.save()
