@@ -577,32 +577,32 @@ class MainActivity : Activity() {
                 text(canvas, "CAR SPRITES NOT LOADED", left + width*.5f, top + height*.6f, 8f, wheelAccent, true, Paint.Align.CENTER)
                 return
             }
-            // Sprite array is now in the same chronological order as the era selector.
             val car = sprites[era]
             val carW = minOf(width * .68f, height * 2.65f)
             val carH = carW * car.height / car.width
-            val laneY = top + height * .69f
-            // A visible repeating drive cycle: the lead car surges forward, eases
-            // under braking, and leans slightly through the circuit's turns.
+
+            // Both cars now share one physical road plane. The bottom edge of each
+            // sprite is the tire-contact line, with a compact shadow immediately below.
+            val contactY = top + height * .795f
             val drivePhase = (sin(t * .82f) * .5f + .5f)
-            val throttle = (0.28f + drivePhase * .72f)
-            val braking = (sin(t * .82f + 2.1f) * .5f + .5f)
+            val throttle = 0.28f + drivePhase * .72f
+            val braking = sin(t * .82f + 2.1f) * .5f + .5f
             val cornering = sin(t * .43f)
             val x = left + width * (.055f + .19f * drivePhase)
-            val suspension = sin(t * 5.4f) * (0.45f + smoothedLevel * 1.15f)
-            val pitch = (throttle - braking) * 1.5f
-            val y = laneY - carH * .55f - suspension - smoothedLevel * 1.2f
-            // Scrolling speed streaks make horizontal movement legible even when
-            // the sampled audio is quiet; they intensify during acceleration.
+            val suspension = sin(t * 5.4f) * (0.18f + smoothedLevel * .42f)
+            val pitch = (throttle - braking) * .65f
+            val y = contactY - carH - suspension - smoothedLevel * .35f
+
+            // Speed streaks remain behind the cars and above the road surface.
             for (i in 0..4) {
                 val travel = ((t * (24f + throttle * 42f) + i * width * .23f) % (width * 1.15f))
                 val sx = left + travel - width * .10f
-                val sy = laneY - carH * (.18f + i * .115f)
+                val sy = contactY - carH * (.22f + i * .105f)
                 line(canvas, sx, sy, sx - width * (.045f + throttle * .035f), sy,
                     Color.argb((35 + throttle * 55f).toInt(), Color.red(wheelAccent), Color.green(wheelAccent), Color.blue(wheelAccent)), .7f)
             }
-            // Rival stays close and comparable in size, moving in the same direction
-            // with a small independent pace change rather than looking distant.
+
+            // Rival remains close in size and occupies exactly the same track plane.
             val rivalW = carW * .94f
             val rivalH = rivalW * car.height / car.width
             val offset = sin(t * .72f + 1.2f) * width * .055f
@@ -611,17 +611,23 @@ class MainActivity : Activity() {
             val rivalMinX = minOf(preferredMinX, left + width - rivalW)
             val rivalMaxX = maxOf(rivalMinX, preferredMaxX)
             val rivalX = (x + carW*.58f + offset).coerceIn(rivalMinX, rivalMaxX)
-            val rivalY = laneY - rivalH*.98f + sin(t * 4.6f + 1f) * .45f
-            p.reset(); p.isAntiAlias=true; p.color=Color.argb(150,0,0,0)
-            canvas.drawOval(RectF(rivalX+rivalW*.06f,rivalY+rivalH*.82f,rivalX+rivalW*.96f,rivalY+rivalH),p)
+            val rivalContactY = contactY
+            val rivalY = rivalContactY - rivalH
+
+            // Ground shadows sit just beneath the tire line, not halfway up the body.
+            p.reset(); p.isAntiAlias=true; p.color=Color.argb(105,0,0,0)
+            canvas.drawOval(RectF(rivalX+rivalW*.08f,rivalContactY-1.0f,
+                rivalX+rivalW*.94f,rivalContactY+2.2f),p)
             p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=245
-            canvas.drawBitmap(car,null,RectF(rivalX,rivalY,rivalX+rivalW,rivalY+rivalH),p)
-            p.reset(); p.isAntiAlias=true; p.color=Color.argb(175,0,0,0)
-            canvas.drawOval(RectF(x+carW*.06f,y+carH*.82f,x+carW*.96f,y+carH*1.02f),p)
-            // Artwork faces right. Chassis movement, pitch and cornering are animated
-            // independently so the car visibly accelerates, brakes and turns.
+            canvas.drawBitmap(car,null,RectF(rivalX,rivalY,rivalX+rivalW,rivalContactY),p)
+
+            p.reset(); p.isAntiAlias=true; p.color=Color.argb(125,0,0,0)
+            canvas.drawOval(RectF(x+carW*.06f,contactY-1.0f,
+                x+carW*.96f,contactY+2.5f),p)
+
+            // Rotate around the tire-contact line so animation does not lift the wheels.
             canvas.save()
-            canvas.rotate(pitch + cornering * 1.35f,x+carW*.5f,y+carH*.72f)
+            canvas.rotate(pitch + cornering * .65f,x+carW*.5f,contactY)
             p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=255
             canvas.drawBitmap(car,null,RectF(x,y,x+carW,y+carH),p)
             canvas.restore()
