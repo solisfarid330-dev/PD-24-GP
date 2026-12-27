@@ -246,9 +246,9 @@ class MainActivity : Activity() {
                 require(sheet.width >= 640 && sheet.height >= 57) { "Car sprite sheet has unexpected dimensions" }
                 // Split the packed artwork into four independent bitmaps. Rendering now
                 // selects one complete car image, rather than drawing any legacy vector car.
-                // Artwork order in the packed sheet is Modern, V10, Classic, Turbo.
-                // Reorder the last two so the UI's era indices stay chronological.
-                val spriteSheetOrder = intArrayOf(0, 1, 3, 2)
+                // Corrected against the actual artwork: packed sheet positions are
+                // [Classic, Turbo, V10, Modern]. Keep UI order chronological.
+                val spriteSheetOrder = intArrayOf(3, 2, 1, 0)
                 carSprites = Array(4) { index ->
                     val nativeSprite = Bitmap.createBitmap(sheet, spriteSheetOrder[index] * 160, 0, 160, 57)
                     // Preserve the approved silhouettes while giving Android a larger,
@@ -369,32 +369,23 @@ class MainActivity : Activity() {
             text(canvas, arrayOf("MODERN  /  2022–26", "EARLY 2000s  /  V10", "1980s  /  TURBO", "CLASSIC  /  1958–63")[era],
                 split * 0.5f, h - 5f, 6f, ink, false, Paint.Align.CENTER)
 
-            // Distinct period-specific instrument hierarchies, not merely recoloured labels.
+            // Keep the telemetry layout fixed across eras. Only the sound-activity
+            // instrument changes its period-specific face; the circuit map never moves
+            // or resizes when the selected car changes.
             val rx = split + 7f
             val rw = w - rx - 7f
-            val telemetryTitle = arrayOf("HYBRID SYSTEMS", "V10 ENGINE DATA", "TURBO COCKPIT", "GRAND PRIX DIALS")[era]
-            text(canvas, telemetryTitle, rx, 12f, 7f, ink, true)
+            text(canvas, "SOUND ACTIVITY", rx, 12f, 7f, ink, true)
             line(canvas, rx, 16f, w - 7f, 16f, warm, 1.15f)
-            val gaugeCx = rx + rw * if (era == 1) .27f else .24f
-            val gaugeCy = if (era == 3) h * .39f else h * .405f
-            val gaugeRadius = minOf(rw * if (era == 3) .19f else .205f, h * .205f)
+            val gaugeCx = rx + rw * .24f
+            val gaugeCy = h * .405f
+            val gaugeRadius = minOf(rw * .205f, h * .205f)
             drawEraGauge(canvas, era, gaugeCx, gaugeCy, gaugeRadius, smoothedLevel, accent, warm, ink)
             val mapX = rx + rw * .73f
-            drawTrackMap(canvas, mapX, gaugeCy, rw * if (era == 2) .46f else .49f, h * .35f, accent)
-            val leftLabel = arrayOf("ERS OUTPUT", "ENGINE SPEED", "BOOST / BAR", "ENGINE RPM")[era]
-            val rightLabel = arrayOf("LAP / PATTERN", "GEAR / SOUND", "POSITION", "RACE POSITION")[era]
-            val leftValue = when (era) {
-                0 -> (smoothedLevel * 100f).toInt().toString() + "%"
-                1 -> (smoothedLevel * 12000f).toInt().toString()
-                2 -> String.format(Locale.US, "%.1f", smoothedLevel * 3.5f)
-                else -> "P" + pattern.toString().padStart(2, '0')
-            }
-            val rightValue = when (era) {
-                0 -> "P" + pattern.toString().padStart(2, '0')
-                1 -> "G" + gear.toString().padStart(2, '0')
-                2 -> "P" + pattern.toString().padStart(2, '0')
-                else -> "S" + gear.toString().padStart(2, '0')
-            }
+            drawTrackMap(canvas, mapX, gaugeCy, rw * .49f, h * .35f, accent)
+            val leftLabel = "PATTERN"
+            val rightLabel = "SOUND SLOT"
+            val leftValue = "P" + pattern.toString().padStart(2, '0')
+            val rightValue = "S" + gear.toString().padStart(2, '0')
             val bpmY = h * .755f
             line(canvas, rx + 2f, h * .625f, w - 8f, h * .625f, Color.argb(125, 190, 205, 200), .8f)
             text(canvas, leftLabel, rx + 3f, bpmY - 9f, 5.7f, ink, true)
@@ -403,8 +394,7 @@ class MainActivity : Activity() {
             text(canvas, rightValue, rx + rw * .58f, bpmY + 12f, 13f, accent, true)
             val rowY = h * .91f
             line(canvas, rx, rowY - 12f, w - 7f, rowY - 12f, Color.argb(130, 190, 205, 200), .7f)
-            val speedLabel = arrayOf("TEMPO / BPM", "VELOCITY / BPM", "BOOST MAP / BPM", "PACE / BPM")[era]
-            text(canvas, speedLabel, rx + 3f, rowY, 6f, warm, true)
+            text(canvas, "VELOCITY / BPM", rx + 3f, rowY, 6f, warm, true)
             text(canvas, bpm.toString(), w - 8f, rowY, 8f, ink, true, Paint.Align.RIGHT)
             text(canvas, eraCode, rx + 3f, h - 5f, 5f, ink, false)
             canvas.restore()
@@ -476,10 +466,8 @@ class MainActivity : Activity() {
                         canvas.drawLine(cx + kotlin.math.cos(a).toFloat()*inner, cy + kotlin.math.sin(a).toFloat()*inner,
                             cx + kotlin.math.cos(a).toFloat()*outer, cy + kotlin.math.sin(a).toFloat()*outer, p)
                     }
-                    text(canvas, "ERS", cx, cy - radius*.12f, maxOf(6f, radius*.24f), ink, true, Paint.Align.CENTER)
-                    text(canvas, (v*100f).toInt().toString()+"%", cx, cy + radius*.28f,
-                        maxOf(9f, radius*.43f), accent, true, Paint.Align.CENTER)
-                    text(canvas, "DEPLOY", cx, cy + radius*.55f, 4.8f, warm, true, Paint.Align.CENTER)
+                    text(canvas, "SOUND", cx, cy - radius*.04f, maxOf(6f, radius*.24f), ink, true, Paint.Align.CENTER)
+                    text(canvas, "ACTIVITY", cx, cy + radius*.28f, 4.8f, warm, true, Paint.Align.CENTER)
                 }
                 1 -> {
                     // Early-2000s V10: high-rev analogue tachometer, 0–12,000 rpm.
@@ -498,9 +486,8 @@ class MainActivity : Activity() {
                         if(i%2==0) text(canvas,(i).toString(),cx+kotlin.math.cos(a).toFloat()*radius*1.34f,
                             cy+kotlin.math.sin(a).toFloat()*radius*1.34f+2f,5f,ink,true,Paint.Align.CENTER)
                     }
-                    text(canvas,(v*12000f).toInt().toString(),cx,cy+radius*.12f,
-                        maxOf(8f,radius*.36f),ink,true,Paint.Align.CENTER)
-                    text(canvas,"RPM x 1000",cx,cy+radius*.48f,4.8f,warm,true,Paint.Align.CENTER)
+                    text(canvas,"SOUND",cx,cy+radius*.10f,maxOf(7f,radius*.28f),ink,true,Paint.Align.CENTER)
+                    text(canvas,"ACTIVITY",cx,cy+radius*.38f,4.8f,warm,true,Paint.Align.CENTER)
                 }
                 2 -> {
                     // 1980s turbo: dedicated positive-pressure boost gauge, 0–3.5 bar.
@@ -523,9 +510,8 @@ class MainActivity : Activity() {
                     line(canvas,cx,cy,cx+kotlin.math.cos(needle).toFloat()*radius*.72f,
                         cy+kotlin.math.sin(needle).toFloat()*radius*.72f,Color.rgb(230,75,48),1.7f)
                     circle(canvas,cx,cy,maxOf(2f,radius*.07f),warm,ink)
-                    text(canvas,String.format(Locale.US,"%.1f",v*3.5f),cx,cy+radius*.40f,
-                        maxOf(8f,radius*.34f),ink,true,Paint.Align.CENTER)
-                    text(canvas,"BAR",cx,cy+radius*.62f,4.8f,warm,true,Paint.Align.CENTER)
+                    text(canvas,"SOUND",cx,cy+radius*.38f,maxOf(7f,radius*.27f),ink,true,Paint.Align.CENTER)
+                    text(canvas,"ACTIVITY",cx,cy+radius*.60f,4.8f,warm,true,Paint.Align.CENTER)
                 }
                 else -> {
                     // 1958–63: ivory mechanical tachometer with hairline pointer.
@@ -549,9 +535,8 @@ class MainActivity : Activity() {
                     line(canvas,cx,cy,cx+kotlin.math.cos(needle).toFloat()*radius*.73f,
                         cy+kotlin.math.sin(needle).toFloat()*radius*.73f,Color.rgb(150,45,35),1.25f)
                     circle(canvas,cx,cy,maxOf(2f,radius*.055f),Color.rgb(70,58,40))
-                    text(canvas,(v*10000f).toInt().toString(),cx,cy+radius*.40f,
-                        maxOf(8f,radius*.31f),Color.rgb(62,52,38),true,Paint.Align.CENTER)
-                    text(canvas,"RPM",cx,cy+radius*.59f,4.8f,Color.rgb(95,65,42),true,Paint.Align.CENTER)
+                    text(canvas,"SOUND",cx,cy+radius*.36f,maxOf(7f,radius*.25f),Color.rgb(62,52,38),true,Paint.Align.CENTER)
+                    text(canvas,"ACTIVITY",cx,cy+radius*.57f,4.8f,Color.rgb(95,65,42),true,Paint.Align.CENTER)
                 }
             }
         }
@@ -584,8 +569,8 @@ class MainActivity : Activity() {
                 text(canvas, "CAR SPRITES NOT LOADED", left + width*.5f, top + height*.6f, 8f, wheelAccent, true, Paint.Align.CENTER)
                 return
             }
-            // Verified artwork order: green 1980s, red modern, blue early-2000s, white classic.
-            val car = sprites[intArrayOf(1, 2, 0, 3)[era]]
+            // Sprite array is now in the same chronological order as the era selector.
+            val car = sprites[era]
             val carW = minOf(width * .68f, height * 2.65f)
             val carH = carW * car.height / car.width
             val laneY = top + height * .69f
