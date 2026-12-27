@@ -394,10 +394,10 @@ class MainActivity : Activity() {
                 rx + columnWidth * 1.5f,
                 rx + columnWidth * 2.5f
             )
-            val labels = arrayOf("SPEED", "SOUND", "POSITION")
+            val labels = arrayOf("SPEED", "GEAR:", "POSITION")
             val values = arrayOf(
                 "$bpm MPH",
-                "S" + gear.toString().padStart(2, '0'),
+                gear.toString(),
                 pattern.toString().padStart(2, '0') + "/16"
             )
             for (i in 0..2) {
