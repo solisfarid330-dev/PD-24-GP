@@ -378,7 +378,7 @@ class MainActivity : Activity() {
             val gaugeCx = rx + rw * if (era == 1) .27f else .24f
             val gaugeCy = if (era == 3) h * .39f else h * .405f
             val gaugeRadius = minOf(rw * if (era == 3) .19f else .205f, h * .205f)
-            drawRpmMeter(canvas, gaugeCx, gaugeCy, gaugeRadius, smoothedLevel, accent, warm, ink)
+            drawEraGauge(canvas, era, gaugeCx, gaugeCy, gaugeRadius, smoothedLevel, accent, warm, ink)
             val mapX = rx + rw * .73f
             drawTrackMap(canvas, mapX, gaugeCy, rw * if (era == 2) .46f else .49f, h * .35f, accent)
             val leftLabel = arrayOf("ERS OUTPUT", "ENGINE SPEED", "BOOST / BAR", "ENGINE RPM")[era]
@@ -454,27 +454,105 @@ class MainActivity : Activity() {
             text(canvas, "GP CIRCUIT", cx, bottom - 3f, 4.7f, color(2), true, Paint.Align.CENTER)
         }
 
-        private fun drawRpmMeter(canvas: Canvas, cx: Float, cy: Float, radius: Float, amount: Float,
-                                 accent: Int, warm: Int, ink: Int) {
+        private fun drawEraGauge(canvas: Canvas, era: Int, cx: Float, cy: Float, radius: Float,
+                                 amount: Float, accent: Int, warm: Int, ink: Int) {
             if (radius < 10f) return
-            val start = 145f
-            val sweep = 250f
-            p.reset(); p.isAntiAlias = true; p.color = Color.argb(80, 180, 195, 190)
-            p.style = Paint.Style.STROKE; p.strokeWidth = maxOf(2f, radius * 0.13f); p.strokeCap = Paint.Cap.SQUARE
-            canvas.drawArc(cx - radius, cy - radius, cx + radius, cy + radius, start, sweep, false, p)
-            p.color = accent
-            canvas.drawArc(cx - radius, cy - radius, cx + radius, cy + radius, start, sweep * amount.coerceIn(0f, 1f), false, p)
-            val value = (amount * 12000f).toInt()
-            text(canvas, value.toString().padStart(4, '0'), cx, cy + 2f, maxOf(8f, radius * 0.40f), ink, true, Paint.Align.CENTER)
-            text(canvas, "RPM", cx, cy + radius * 0.48f, 6f, warm, true, Paint.Align.CENTER)
-            for (i in 0..8) {
-                val angle = Math.toRadians((start + sweep * i / 8f).toDouble())
-                val inner = radius * 1.10f
-                val outer = radius * 1.27f
-                line(canvas,
-                    cx + kotlin.math.cos(angle).toFloat() * inner, cy + kotlin.math.sin(angle).toFloat() * inner,
-                    cx + kotlin.math.cos(angle).toFloat() * outer, cy + kotlin.math.sin(angle).toFloat() * outer,
-                    if (i > 6) warm else ink, 0.8f)
+            val v = amount.coerceIn(0f, 1f)
+            when (era) {
+                0 -> {
+                    // 2022–26 hybrid: segmented ERS energy/output instrument.
+                    val segments = 24
+                    val start = 135f
+                    val sweep = 270f
+                    for (i in 0 until segments) {
+                        val a = Math.toRadians((start + sweep * i / segments).toDouble())
+                        val inner = radius * .83f
+                        val outer = radius * 1.08f
+                        val active = i < (v * segments).toInt()
+                        val segmentColor = if (!active) Color.argb(48, 175, 195, 190)
+                            else if (i >= 19) warm else accent
+                        p.reset(); p.isAntiAlias = true; p.color = segmentColor
+                        p.strokeWidth = maxOf(1.5f, radius * .075f); p.strokeCap = Paint.Cap.SQUARE
+                        canvas.drawLine(cx + kotlin.math.cos(a).toFloat()*inner, cy + kotlin.math.sin(a).toFloat()*inner,
+                            cx + kotlin.math.cos(a).toFloat()*outer, cy + kotlin.math.sin(a).toFloat()*outer, p)
+                    }
+                    text(canvas, "ERS", cx, cy - radius*.12f, maxOf(6f, radius*.24f), ink, true, Paint.Align.CENTER)
+                    text(canvas, (v*100f).toInt().toString()+"%", cx, cy + radius*.28f,
+                        maxOf(9f, radius*.43f), accent, true, Paint.Align.CENTER)
+                    text(canvas, "DEPLOY", cx, cy + radius*.55f, 4.8f, warm, true, Paint.Align.CENTER)
+                }
+                1 -> {
+                    // Early-2000s V10: high-rev analogue tachometer, 0–12,000 rpm.
+                    val start = 135f; val sweep = 270f
+                    p.reset(); p.isAntiAlias = true; p.color = Color.argb(65, 185,195,190)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = maxOf(2f, radius*.11f)
+                    canvas.drawArc(cx-radius,cy-radius,cx+radius,cy+radius,start,sweep,false,p)
+                    p.color = accent; p.strokeWidth = maxOf(2f,radius*.105f); p.strokeCap = Paint.Cap.BUTT
+                    canvas.drawArc(cx-radius,cy-radius,cx+radius,cy+radius,start,sweep*v,false,p)
+                    for(i in 0..12) {
+                        val a=Math.toRadians((start+sweep*i/12f).toDouble())
+                        val r1=radius*.91f; val r2=radius*(if(i%2==0) 1.19f else 1.10f)
+                        line(canvas,cx+kotlin.math.cos(a).toFloat()*r1,cy+kotlin.math.sin(a).toFloat()*r1,
+                            cx+kotlin.math.cos(a).toFloat()*r2,cy+kotlin.math.sin(a).toFloat()*r2,
+                            if(i>=10) warm else ink,if(i%2==0) 1.15f else .65f)
+                        if(i%2==0) text(canvas,(i).toString(),cx+kotlin.math.cos(a).toFloat()*radius*1.34f,
+                            cy+kotlin.math.sin(a).toFloat()*radius*1.34f+2f,5f,ink,true,Paint.Align.CENTER)
+                    }
+                    text(canvas,(v*12000f).toInt().toString(),cx,cy+radius*.12f,
+                        maxOf(8f,radius*.36f),ink,true,Paint.Align.CENTER)
+                    text(canvas,"RPM x 1000",cx,cy+radius*.48f,4.8f,warm,true,Paint.Align.CENTER)
+                }
+                2 -> {
+                    // 1980s turbo: dedicated positive-pressure boost gauge, 0–3.5 bar.
+                    val start=135f; val sweep=270f
+                    p.reset(); p.isAntiAlias=true; p.color=Color.rgb(48,42,35); p.style=Paint.Style.FILL
+                    canvas.drawCircle(cx,cy,radius*.94f,p)
+                    p.color=warm; p.style=Paint.Style.STROKE; p.strokeWidth=1.1f
+                    canvas.drawCircle(cx,cy,radius*.94f,p)
+                    for(i in 0..7) {
+                        val a=Math.toRadians((start+sweep*i/7f).toDouble())
+                        val r1=radius*.65f; val r2=radius*.84f
+                        line(canvas,cx+kotlin.math.cos(a).toFloat()*r1,cy+kotlin.math.sin(a).toFloat()*r1,
+                            cx+kotlin.math.cos(a).toFloat()*r2,cy+kotlin.math.sin(a).toFloat()*r2,
+                            if(i>=6) Color.rgb(225,75,48) else warm,if(i%2==0) 1.1f else .7f)
+                        text(canvas,String.format(Locale.US,"%.1f",i*.5f),
+                            cx+kotlin.math.cos(a).toFloat()*radius*1.10f,
+                            cy+kotlin.math.sin(a).toFloat()*radius*1.10f+2f,4.8f,ink,true,Paint.Align.CENTER)
+                    }
+                    val needle=Math.toRadians(start+sweep*v.toDouble())
+                    line(canvas,cx,cy,cx+kotlin.math.cos(needle).toFloat()*radius*.72f,
+                        cy+kotlin.math.sin(needle).toFloat()*radius*.72f,Color.rgb(230,75,48),1.7f)
+                    circle(canvas,cx,cy,maxOf(2f,radius*.07f),warm,ink)
+                    text(canvas,String.format(Locale.US,"%.1f",v*3.5f),cx,cy+radius*.40f,
+                        maxOf(8f,radius*.34f),ink,true,Paint.Align.CENTER)
+                    text(canvas,"BAR",cx,cy+radius*.62f,4.8f,warm,true,Paint.Align.CENTER)
+                }
+                else -> {
+                    // 1958–63: ivory mechanical tachometer with hairline pointer.
+                    val start=140f; val sweep=260f
+                    p.reset(); p.isAntiAlias=true; p.color=Color.rgb(205,190,150); p.style=Paint.Style.FILL
+                    canvas.drawCircle(cx,cy,radius*.96f,p)
+                    p.color=Color.rgb(78,65,45); p.style=Paint.Style.STROKE; p.strokeWidth=1f
+                    canvas.drawCircle(cx,cy,radius*.96f,p)
+                    for(i in 0..10) {
+                        val a=Math.toRadians((start+sweep*i/10f).toDouble())
+                        val major=i%2==0
+                        val r1=radius*(if(major) .70f else .78f)
+                        val r2=radius*.88f
+                        line(canvas,cx+kotlin.math.cos(a).toFloat()*r1,cy+kotlin.math.sin(a).toFloat()*r1,
+                            cx+kotlin.math.cos(a).toFloat()*r2,cy+kotlin.math.sin(a).toFloat()*r2,
+                            Color.rgb(62,52,38),if(major) 1f else .55f)
+                        if(major) text(canvas,(i*1000).toString(),cx+kotlin.math.cos(a).toFloat()*radius*1.12f,
+                            cy+kotlin.math.sin(a).toFloat()*radius*1.12f+2f,4.5f,Color.rgb(62,52,38),true,Paint.Align.CENTER)
+                    }
+                    val needle=Math.toRadians(start+sweep*v.toDouble())
+                    line(canvas,cx,cy,cx+kotlin.math.cos(needle).toFloat()*radius*.73f,
+                        cy+kotlin.math.sin(needle).toFloat()*radius*.73f,Color.rgb(150,45,35),1.25f)
+                    circle(canvas,cx,cy,maxOf(2f,radius*.055f),Color.rgb(70,58,40))
+                    text(canvas,(v*10000f).toInt().toString(),cx,cy+radius*.40f,
+                        maxOf(8f,radius*.31f),Color.rgb(62,52,38),true,Paint.Align.CENTER)
+                    text(canvas,"RPM",cx,cy+radius*.59f,4.8f,Color.rgb(95,65,42),true,Paint.Align.CENTER)
+                }
             }
         }
 
