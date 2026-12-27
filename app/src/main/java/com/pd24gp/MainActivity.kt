@@ -347,25 +347,12 @@ class MainActivity : Activity() {
             val ink = color(2)
             val panel = color(3)
 
-            // Period-specific screen treatment.
-            when (era) {
-                0 -> {
-                    for (i in 1..3) line(canvas, 7f, h * i / 4f, split - 5f, h * i / 4f, Color.argb(28, 120, 190, 180), 0.6f)
-                    text(canvas, "GP24  /  HYBRID", 8f, 12f, 7f, accent, true)
-                }
-                1 -> {
-                    for (x in 8..(split.toInt() - 4) step 8) line(canvas, x.toFloat(), 17f, x.toFloat(), h - 7f, Color.argb(22, 220, 110, 90), 0.5f)
-                    text(canvas, "GP 24  •  V10", 8f, 12f, 7f, warm, true)
-                }
-                2 -> {
-                    line(canvas, 7f, 15f, split - 5f, 15f, warm, 1.2f)
-                    text(canvas, "GP-24 / TURBO", 8f, 11f, 7f, ink, true)
-                }
-                else -> {
-                    text(canvas, "GP 24  /  GRAND PRIX", 8f, 12f, 6.5f, warm, true)
-                    line(canvas, 8f, 16f, split - 5f, 16f, warm, 1f)
-                }
-            }
+            // One consistent era header and continuous accent rule.
+            val eraTitle = arrayOf("HYBRID / 2022–26", "V10 / 2000–05", "TURBO / 1980–89", "GRAND PRIX / 1958–63")[era]
+            val eraCode = arrayOf("ERS • MGU-K", "V10 • HIGH REV", "TURBO • BOOST", "MECHANICAL")[era]
+            text(canvas, eraTitle, 8f, 12f, 7f, ink, true)
+            line(canvas, 7f, 16f, split - 7f, 16f, warm, 1.15f)
+            text(canvas, eraCode, 8f, 23f, 5f, accent, true)
             // Hard clip the complete race scene to the left instrument bay.
             val raceLeft = 7f
             val raceRight = split - 7f
@@ -379,42 +366,44 @@ class MainActivity : Activity() {
             text(canvas, arrayOf("MODERN  /  2022–26", "EARLY 2000s  /  V10", "1980s  /  TURBO", "CLASSIC  /  1958–63")[era],
                 split * 0.5f, h - 5f, 6f, ink, false, Paint.Align.CENTER)
 
-            // Right-hand telemetry: quiet, readable and tied to sampler state.
+            // Distinct period-specific instrument hierarchies, not merely recoloured labels.
             val rx = split + 7f
             val rw = w - rx - 7f
-            if (era == 0) {
-                text(canvas, "RACE TELEMETRY", rx, 12f, 7f, accent, true)
-                line(canvas, rx, 16f, w - 7f, 16f, accent, 0.8f)
-            } else if (era == 1) {
-                text(canvas, "ENGINE DATA", rx, 12f, 7f, warm, true)
-                line(canvas, rx, 16f, w - 7f, 16f, warm, 1.2f)
-            } else if (era == 2) {
-                text(canvas, "COCKPIT DATA", rx, 12f, 7f, ink, true)
-                line(canvas, rx, 16f, w - 7f, 16f, warm, 1.3f)
-            } else {
-                text(canvas, "INSTRUMENTS", rx, 12f, 7f, warm, true)
-                line(canvas, rx, 16f, w - 7f, 16f, warm, 1f)
+            val telemetryTitle = arrayOf("HYBRID SYSTEMS", "V10 ENGINE DATA", "TURBO COCKPIT", "GRAND PRIX DIALS")[era]
+            text(canvas, telemetryTitle, rx, 12f, 7f, ink, true)
+            line(canvas, rx, 16f, w - 7f, 16f, warm, 1.15f)
+            val gaugeCx = rx + rw * if (era == 1) .27f else .24f
+            val gaugeCy = if (era == 3) h * .39f else h * .405f
+            val gaugeRadius = minOf(rw * if (era == 3) .19f else .205f, h * .205f)
+            drawRpmMeter(canvas, gaugeCx, gaugeCy, gaugeRadius, smoothedLevel, accent, warm, ink)
+            val mapX = rx + rw * .73f
+            drawTrackMap(canvas, mapX, gaugeCy, rw * if (era == 2) .46f else .49f, h * .35f, accent)
+            val leftLabel = arrayOf("ERS OUTPUT", "ENGINE SPEED", "BOOST / BAR", "ENGINE RPM")[era]
+            val rightLabel = arrayOf("LAP / PATTERN", "GEAR / SOUND", "POSITION", "RACE POSITION")[era]
+            val leftValue = when (era) {
+                0 -> (smoothedLevel * 100f).toInt().toString() + "%"
+                1 -> (smoothedLevel * 12000f).toInt().toString()
+                2 -> String.format(Locale.US, "%.1f", smoothedLevel * 3.5f)
+                else -> "P" + pattern.toString().padStart(2, '0')
             }
-
-            // Rebalanced two-column telemetry: large, legible instruments rather than tiny scattered widgets.
-            val gaugeRadius = minOf(rw * 0.205f, h * 0.205f)
-            drawRpmMeter(canvas, rx + rw * 0.245f, h * 0.405f, gaugeRadius, smoothedLevel, accent, warm, ink)
-            val mapX = rx + rw * 0.73f
-            drawTrackMap(canvas, mapX, h * 0.405f, rw * 0.49f, h * 0.35f, accent)
-
-            val bpmY = h * 0.755f
-            line(canvas, rx + 2f, h * 0.625f, w - 8f, h * 0.625f, Color.argb(125, 190, 205, 200), 0.8f)
-            text(canvas, "VELOCITY", rx + 3f, bpmY - 9f, 6f, ink, true)
-            text(canvas, bpm.toString(), rx + 3f, bpmY + 12f, minOf(20f, h * 0.19f), warm, true)
-            text(canvas, "BPM", rx + minOf(48f, rw * 0.36f), bpmY + 10f, 6f, ink, true)
-            text(canvas, "POSITION", rx + rw * 0.58f, bpmY - 9f, 6f, ink, true)
-            text(canvas, "P" + pattern.toString().padStart(2, '0'), rx + rw * 0.58f, bpmY + 12f, 13f, accent, true)
-
-            val rowY = h * 0.91f
-            line(canvas, rx, rowY - 12f, w - 7f, rowY - 12f, Color.argb(130, 190, 205, 200), 0.7f)
-            text(canvas, "GEAR  " + gear.toString().padStart(2, '0'), rx + 3f, rowY, 7f, warm, true)
-            text(canvas, "GP24 GRAND PRIX  /  CIRCUIT MAP", w - 8f, rowY, 5.5f, ink, false, Paint.Align.RIGHT)
-            text(canvas, "TRACK POSITION", rx + 3f, h - 5f, 5f, ink, false)
+            val rightValue = when (era) {
+                0 -> "P" + pattern.toString().padStart(2, '0')
+                1 -> "G" + gear.toString().padStart(2, '0')
+                2 -> "P" + pattern.toString().padStart(2, '0')
+                else -> "S" + gear.toString().padStart(2, '0')
+            }
+            val bpmY = h * .755f
+            line(canvas, rx + 2f, h * .625f, w - 8f, h * .625f, Color.argb(125, 190, 205, 200), .8f)
+            text(canvas, leftLabel, rx + 3f, bpmY - 9f, 5.7f, ink, true)
+            text(canvas, leftValue, rx + 3f, bpmY + 12f, 13f, warm, true)
+            text(canvas, rightLabel, rx + rw * .58f, bpmY - 9f, 5.7f, ink, true)
+            text(canvas, rightValue, rx + rw * .58f, bpmY + 12f, 13f, accent, true)
+            val rowY = h * .91f
+            line(canvas, rx, rowY - 12f, w - 7f, rowY - 12f, Color.argb(130, 190, 205, 200), .7f)
+            val speedLabel = arrayOf("TEMPO / BPM", "VELOCITY / BPM", "BOOST MAP / BPM", "PACE / BPM")[era]
+            text(canvas, speedLabel, rx + 3f, rowY, 6f, warm, true)
+            text(canvas, bpm.toString(), w - 8f, rowY, 8f, ink, true, Paint.Align.RIGHT)
+            text(canvas, eraCode, rx + 3f, h - 5f, 5f, ink, false)
             canvas.restore()
             if (isAttachedToWindow) postInvalidateOnAnimation()
         }
@@ -488,64 +477,22 @@ class MainActivity : Activity() {
 
         private fun drawRaceBackdrop(canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
                                       accent: Int, warm: Int) {
-            val horizon = top + height * .43f
-            val roadBottom = top + height
-            // Distant sky, grass and a clearly separated grandstand silhouette.
-            polygon(canvas, floatArrayOf(left, top, left + width, top, left + width, horizon, left, horizon), Color.rgb(35, 43, 43))
-            polygon(canvas, floatArrayOf(left, top + height * .27f, left + width, top + height * .27f,
-                left + width, horizon + height * .04f, left, horizon + height * .04f), Color.rgb(24, 37, 31))
-            polygon(canvas, floatArrayOf(left, top + height * .18f, left + width * .22f, top + height * .13f,
-                left + width * .48f, top + height * .19f, left + width * .72f, top + height * .12f,
-                left + width, top + height * .17f, left + width, horizon, left, horizon), Color.rgb(45, 52, 51))
-            // Grandstand roof, repeated supports and crowd bands.
-            line(canvas, left + width * .04f, top + height * .19f, left + width * .96f, top + height * .19f, Color.rgb(190, 190, 174), 1.5f)
-            for (i in 0..10) {
-                val x = left + width * (.06f + i * .088f)
-                line(canvas, x, top + height * .20f, x, horizon - 2f, Color.argb(100, 195, 198, 185), .8f)
-            }
-            for (row in 0..2) {
-                line(canvas, left + width * .04f, top + height * (.27f + row * .035f),
-                    left + width * .96f, top + height * (.27f + row * .035f),
-                    if (row == 1) accent else Color.argb(90, 220, 210, 190), .8f)
-            }
-            // Catch fencing and barrier panels along the far edge.
-            line(canvas, left, horizon - 5f, left + width, horizon - 5f, Color.rgb(205, 205, 190), 1.1f)
-            for (i in 0..16) {
-                val x = left + width * i / 16f
-                line(canvas, x, horizon - 13f, x, horizon - 5f, Color.argb(115, 205, 210, 200), .55f)
-            }
-            for (i in 0..7) {
-                val x = left + width * i / 7f
-                line(canvas, x, horizon - 4f, x + width * .10f, horizon - 4f,
-                    if (i % 2 == 0) warm else Color.WHITE, 2f)
-            }
-            // Asphalt perspective, with shoulders, edge lines and kerbs.
-            polygon(canvas, floatArrayOf(left - 8f, horizon, left + width + 8f, horizon,
-                left + width + 13f, roadBottom, left - 13f, roadBottom), Color.rgb(54, 57, 57))
-            polygon(canvas, floatArrayOf(left - 8f, horizon, left + width * .08f, horizon,
-                left + width * .02f, roadBottom, left - 13f, roadBottom), Color.rgb(175, 45, 39))
-            polygon(canvas, floatArrayOf(left + width * .92f, horizon, left + width + 8f, horizon,
-                left + width + 13f, roadBottom, left + width * .98f, roadBottom), Color.rgb(175, 45, 39))
-            line(canvas, left + width * .08f, horizon, left + width * .02f, roadBottom, Color.WHITE, 1.3f)
-            line(canvas, left + width * .92f, horizon, left + width * .98f, roadBottom, Color.WHITE, 1.3f)
-            val phase = (SystemClock.elapsedRealtime() / 1000f * (1.0f + smoothedLevel * 2.5f)) % 1f
-            for (i in 0..7) {
-                val y = horizon + (roadBottom - horizon) * ((i / 8f + phase * .16f).coerceIn(0f, 1f))
-                val progress = (y - horizon) / (roadBottom - horizon)
-                val dashW = width * (.012f + progress * .035f)
-                line(canvas, left + width * .5f - dashW, y, left + width * .5f + dashW, y,
-                    Color.argb(190, 225, 225, 210), .8f + progress)
-            }
-            for (i in 0 until 24) {
-                val x1 = left + width * i / 24f
-                val x2 = left + width * (i + 1) / 24f
-                line(canvas, x1, roadBottom - 3f, x2, roadBottom - 3f,
-                    if (i % 2 == 0) warm else Color.WHITE, 3f)
-            }
-            // Subtle era-coloured trackside signage makes the environment legible.
-            polygon(canvas, floatArrayOf(left + width * .08f, horizon - 16f, left + width * .34f, horizon - 16f,
-                left + width * .34f, horizon - 10f, left + width * .08f, horizon - 10f), Color.rgb(19, 24, 25), accent, .8f)
-            text(canvas, "GP 24", left + width * .21f, horizon - 11.5f, 4.5f, Color.WHITE, true, Paint.Align.CENTER)
+            // Side-on horizontal circuit; both cars occupy the same racing plane.
+            val trackTop = top + height * .43f
+            val trackBottom = top + height * .91f
+            polygon(canvas, floatArrayOf(left,top,left+width,top,left+width,trackTop,left,trackTop), Color.rgb(31,39,40))
+            polygon(canvas, floatArrayOf(left,top+height*.25f,left+width,top+height*.25f,left+width,trackTop,left,trackTop), Color.rgb(22,34,29))
+            line(canvas,left+width*.03f,top+height*.22f,left+width*.97f,top+height*.22f,Color.rgb(190,190,174),1.2f)
+            for(i in 0..12){ val x=left+width*(.04f+i*.076f); line(canvas,x,top+height*.23f,x,trackTop-2f,Color.argb(100,195,198,185),.65f) }
+            for(row in 0..2) line(canvas,left+width*.03f,top+height*(.29f+row*.035f),left+width*.97f,top+height*(.29f+row*.035f),if(row==1)accent else Color.argb(85,220,210,190),.7f)
+            polygon(canvas,floatArrayOf(left,trackTop,left+width,trackTop,left+width,trackBottom,left,trackBottom),Color.rgb(48,52,53))
+            line(canvas,left,trackTop,left+width,trackTop,Color.WHITE,1f)
+            line(canvas,left,trackBottom,left+width,trackBottom,Color.WHITE,1f)
+            for(i in 0..17){ val x=left+width*i/18f; line(canvas,x,trackTop-2f,x+width*.025f,trackTop-2f,if(i%2==0)warm else Color.WHITE,2f); line(canvas,x,trackBottom+2f,x+width*.025f,trackBottom+2f,if(i%2==0)warm else Color.WHITE,2f) }
+            line(canvas,left+width*.04f,top+height*.67f,left+width*.96f,top+height*.67f,Color.argb(80,225,225,210),.7f)
+            for(i in 0..8){ val x=left+width*(.06f+i*.11f); line(canvas,x,trackTop+height*.17f,x+width*.035f,trackTop+height*.17f,Color.argb(130,225,225,210),.8f) }
+            polygon(canvas,floatArrayOf(left+width*.05f,top+height*.34f,left+width*.31f,top+height*.34f,left+width*.31f,top+height*.40f,left+width*.05f,top+height*.40f),Color.rgb(15,20,21),accent,.8f)
+            text(canvas,"GP 24",left+width*.18f,top+height*.385f,4.5f,Color.WHITE,true,Paint.Align.CENTER)
         }
 
         private fun drawSpriteCar(canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
@@ -553,40 +500,34 @@ class MainActivity : Activity() {
             val sprites = carSprites
             val t = SystemClock.elapsedRealtime() / 1000f
             if (sprites == null || sprites.size != 4) {
-                text(canvas, "CAR SPRITES NOT LOADED", left + width * .5f, top + height * .55f, 8f, wheelAccent, true, Paint.Align.CENTER)
+                text(canvas, "CAR SPRITES NOT LOADED", left + width*.5f, top + height*.6f, 8f, wheelAccent, true, Paint.Align.CENTER)
                 return
             }
-            val car = sprites[era]
-            // Keep the player's car comfortably inside the track scene.
-            val carW = minOf(width * .82f, height * 2.20f)
+            // Verified artwork order: green 1980s, red modern, blue early-2000s, white classic.
+            val car = sprites[intArrayOf(1, 2, 0, 3)[era]]
+            val carW = minOf(width * .68f, height * 2.65f)
             val carH = carW * car.height / car.width
-            val brake = (previousLevel - smoothedLevel).coerceIn(0f, .32f)
-            val bounce = -smoothedLevel * 1.3f + brake * 2.2f
-            val turn = kotlin.math.sin(t * .72f) * (0.25f + smoothedLevel * .45f)
-            val x = left + (width - carW) * .5f
-            val y = top + height * .64f - carH * .50f + bounce
-            // Smaller same-era traffic remains in the far lane and inside the
-            // left panel. It no longer sweeps across the divider or main car.
-            val cycle = (t % 10f) / 10f
-            if (cycle < .78f) {
-                val q = (cycle / .78f).coerceIn(0f, 1f)
-                val rivalW = carW * .34f
-                val rivalH = rivalW * car.height / car.width
-                val rivalX = left + width * .10f + (width * .78f - rivalW) * q
-                val rivalY = top + height * .40f - rivalH * .50f
-                p.reset(); p.isAntiAlias = true; p.color = Color.argb(110, 0, 0, 0)
-                canvas.drawOval(RectF(rivalX + rivalW*.08f, rivalY + rivalH*.82f,
-                    rivalX + rivalW*.94f, rivalY + rivalH), p)
-                p.reset(); p.isAntiAlias = true; p.isFilterBitmap = true; p.alpha = 230
-                canvas.drawBitmap(car, null, RectF(rivalX, rivalY, rivalX + rivalW, rivalY + rivalH), p)
-            }
-            p.reset(); p.isAntiAlias = true; p.color = Color.argb(155, 0, 0, 0)
-            canvas.drawOval(RectF(x + carW*.08f, y + carH*.80f,
-                x + carW*.94f, y + carH*1.02f), p)
+            val laneY = top + height * .69f
+            val x = left + width * .16f
+            val y = laneY - carH * .55f - smoothedLevel * .7f
+            // A true side-by-side rival: close, almost full-size, and using the same era art.
+            val rivalW = carW * .94f
+            val rivalH = rivalW * car.height / car.width
+            val phase = (t % 8f) / 8f
+            val offset = kotlin.math.sin(phase * 2f * PI.toFloat()) * width * .055f
+            val rivalX = (x + carW*.58f + offset).coerceIn(left+width*.30f,left+width*.92f-rivalW)
+            val rivalY = laneY - rivalH*.98f
+            p.reset(); p.isAntiAlias=true; p.color=Color.argb(150,0,0,0)
+            canvas.drawOval(RectF(rivalX+rivalW*.06f,rivalY+rivalH*.82f,rivalX+rivalW*.96f,rivalY+rivalH),p)
+            p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=245
+            canvas.drawBitmap(car,null,RectF(rivalX,rivalY,rivalX+rivalW,rivalY+rivalH),p)
+            p.reset(); p.isAntiAlias=true; p.color=Color.argb(175,0,0,0)
+            canvas.drawOval(RectF(x+carW*.06f,y+carH*.82f,x+carW*.96f,y+carH*1.02f),p)
+            // Artwork faces right; animation and passing stay horizontal.
             canvas.save()
-            canvas.rotate(turn, x + carW*.5f, y + carH*.72f)
-            p.reset(); p.isAntiAlias = true; p.isFilterBitmap = true; p.alpha = 255
-            canvas.drawBitmap(car, null, RectF(x, y, x + carW, y + carH), p)
+            canvas.rotate(kotlin.math.sin(t*.7f)*.6f,x+carW*.5f,y+carH*.72f)
+            p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=255
+            canvas.drawBitmap(car,null,RectF(x,y,x+carW,y+carH),p)
             canvas.restore()
             previousLevel = smoothedLevel
         }
