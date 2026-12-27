@@ -596,7 +596,14 @@ class MainActivity : Activity() {
             val rivalH = rivalW * car.height / car.width
             val phase = (t % 8f) / 8f
             val offset = kotlin.math.sin(phase * 2f * PI.toFloat()) * width * .055f
-            val rivalX = (x + carW*.58f + offset).coerceIn(left+width*.30f,left+width*.92f-rivalW)
+            // Keep the rival inside the clipped race bay. On narrow phones the
+            // preferred side-by-side interval can invert; coerceIn would then throw
+            // IllegalArgumentException during the very first frame and crash launch.
+            val preferredMinX = left + width*.30f
+            val preferredMaxX = left + width*.92f - rivalW
+            val rivalMinX = minOf(preferredMinX, left + width - rivalW)
+            val rivalMaxX = maxOf(rivalMinX, preferredMaxX)
+            val rivalX = (x + carW*.58f + offset).coerceIn(rivalMinX, rivalMaxX)
             val rivalY = laneY - rivalH*.98f
             p.reset(); p.isAntiAlias=true; p.color=Color.argb(150,0,0,0)
             canvas.drawOval(RectF(rivalX+rivalW*.06f,rivalY+rivalH*.82f,rivalX+rivalW*.96f,rivalY+rivalH),p)
