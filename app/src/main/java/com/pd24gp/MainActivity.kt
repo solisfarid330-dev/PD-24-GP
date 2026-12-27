@@ -591,6 +591,8 @@ class MainActivity : Activity() {
             previousLevel = smoothedLevel
         }
 
+        }
+
             // Instrument-face palette: charcoal panels, warm silkscreen, restrained amber and teal.
     private val deckBackground = Color.rgb(13, 17, 19)
     private val panelBackground = Color.rgb(24, 31, 34)
