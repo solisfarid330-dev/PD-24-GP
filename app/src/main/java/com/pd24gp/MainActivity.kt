@@ -369,6 +369,7 @@ class MainActivity : Activity() {
             text(canvas, arrayOf("MODERN  /  2022–26", "EARLY 2000s  /  V10", "1980s  /  TURBO", "CLASSIC  /  1958–63")[era],
                 split * 0.5f, h - 5f, 6f, ink, false, Paint.Align.CENTER)
 
+            // Fixed telemetry geometry; era variation is confined to the sound gauge.
             // Keep the telemetry layout fixed across eras. Only the sound-activity
             // instrument changes its period-specific face; the circuit map never moves
             // or resizes when the selected car changes.
