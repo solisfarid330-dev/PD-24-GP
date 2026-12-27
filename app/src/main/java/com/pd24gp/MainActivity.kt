@@ -592,7 +592,7 @@ class MainActivity : Activity() {
                 val sx = left + travel - width * .10f
                 val sy = laneY - carH * (.18f + i * .115f)
                 line(canvas, sx, sy, sx - width * (.045f + throttle * .035f), sy,
-                    Color.argb((35 + throttle * 55f).toInt(), wheelAccent.red(), wheelAccent.green(), wheelAccent.blue()), .7f)
+                    Color.argb((35 + throttle * 55f).toInt(), Color.red(wheelAccent), Color.green(wheelAccent), Color.blue(wheelAccent)), .7f)
             }
             // Rival stays close and comparable in size, moving in the same direction
             // with a small independent pace change rather than looking distant.
