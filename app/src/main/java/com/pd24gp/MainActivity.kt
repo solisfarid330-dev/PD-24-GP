@@ -392,15 +392,18 @@ class MainActivity : Activity() {
             val rw = w - rx - 7f
             text(canvas, arrayOf("ERS OUTPUT / SOUND ACTIVITY", "RPM / SOUND ACTIVITY", "BOOST / SOUND ACTIVITY", "RPM / SOUND ACTIVITY")[era], rx, 12f, 6f, ink, true)
             line(canvas, rx, 16f, w - 7f, 16f, warm, 1.15f)
+            // Lower the complete right-side instrument group beneath its header rule.
+            // The gauge, circuit map and readouts move together; none are resized.
+            canvas.save()
+            canvas.translate(0f, 8f)
             val gaugeCx = rx + rw * .24f
             val gaugeCy = h * .405f
             val gaugeRadius = minOf(rw * .205f, h * .205f)
             drawEraGauge(canvas, era, gaugeCx, gaugeCy, gaugeRadius, smoothedLevel, accent, warm, ink)
             val mapX = rx + rw * .73f
             drawTrackMap(canvas, mapX, gaugeCy, rw * .49f, h * .35f, accent)
-            // Three equal telemetry readouts share one baseline and one type scale.
-            // SPEED is the sampler tempo expressed in the GP display's MPH metaphor;
-            // SOUND identifies the currently selected sampler pad; POSITION is pattern / 16.
+            // SPEED is tempo in the GP display's MPH metaphor; GEAR is the selected
+            // sampler pad; POSITION is the current pattern out of sixteen.
             val columnWidth = rw / 3f
             val labelY = h * .735f
             val valueY = h * .835f
@@ -416,10 +419,11 @@ class MainActivity : Activity() {
                 pattern.toString().padStart(2, '0') + "/16"
             )
             for (i in 0..2) {
-                text(canvas, labels[i], centers[i], labelY, 5.4f, ink, true, Paint.Align.CENTER)
-                text(canvas, values[i], centers[i], valueY, 8f,
+                text(canvas, labels[i], centers[i], labelY, 6.2f, ink, true, Paint.Align.CENTER)
+                text(canvas, values[i], centers[i], valueY, 10f,
                     if (i == 1) accent else warm, true, Paint.Align.CENTER)
             }
+            canvas.restore()
             canvas.restore()
             if (isAttachedToWindow) postInvalidateOnAnimation()
         }
