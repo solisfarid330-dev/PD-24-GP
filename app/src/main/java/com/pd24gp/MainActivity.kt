@@ -2367,8 +2367,18 @@ class MainActivity : Activity() {
         content.addView(TextView(this).apply { text = "OCTAVE"; setTextColor(Color.LTGRAY) }); content.addView(octavePicker)
         AlertDialog.Builder(this).setTitle("MELODIC NOTE SETUP").setView(content).setNegativeButton("CANCEL", null)
             .setPositiveButton("APPLY") { _, _ ->
+                val previousNotes = if (melodicScaledMode[pad] && enabled.isChecked) FloatArray(16) { scaledPitchForNote(pad, it) } else null
                 melodicScaledMode[pad] = enabled.isChecked; melodicRoot[pad] = rootPicker.value
                 melodicScale[pad] = scalePicker.value; melodicOctave[pad] = octavePicker.value + 2
+                if (previousNotes != null) for (pattern in 0 until 16) for (step in 0 until 16) {
+                    val lock = stepParameterLocks[pattern][pad][step]
+                    if ((lock.mask and 1) != 0) {
+                        val noteIndex = previousNotes.indices.minByOrNull { kotlin.math.abs(previousNotes[it] - lock.pitch) } ?: 0
+                        val updated = lock.copy(pitch = scaledPitchForNote(pad, noteIndex))
+                        stepParameterLocks[pattern][pad][step] = updated
+                        nativeSetStepParameterLock(pattern, pad, step, updated.mask, updated.pitch, updated.volume, updated.cutoff, updated.resonance, updated.trimStart, updated.trimLength)
+                    }
+                }
                 selectedNoteIndex = 0; refreshToneControls(); refreshPadVisuals(); scheduleProjectAutosave()
             }.show()
     }
