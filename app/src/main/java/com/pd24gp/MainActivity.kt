@@ -1098,7 +1098,17 @@ class MainActivity : Activity() {
                                 val enabled = !patternSteps[currentPattern][selectedPad][index]
                                 patternSteps[currentPattern][selectedPad][index] = enabled
                                 nativeSetStep(currentPattern, selectedPad, index, enabled)
-                                if (!enabled) {
+                                if (enabled && selectedPad < 8) {
+                                    // A melody track's assigned pad note must be captured when
+                                    // a step is entered from the ordinary 16-step grid too.
+                                    // Otherwise the step stores only a sample trigger and plays
+                                    // the untransposed source sample on pattern playback.
+                                    val oldLock = stepParameterLocks[currentPattern][selectedPad][index]
+                                    val saved = oldLock.copy(mask = oldLock.mask or 1, pitch = assignedMelodicPitch(selectedPad))
+                                    stepParameterLocks[currentPattern][selectedPad][index] = saved
+                                    nativeSetStepParameterLock(currentPattern, selectedPad, index, saved.mask, saved.pitch,
+                                        saved.volume, saved.cutoff, saved.resonance, saved.trimStart, saved.trimLength)
+                                } else if (!enabled) {
                                     stepParameterLocks[currentPattern][selectedPad][index] = StepParameterLock()
                                     nativeSetStepParameterLock(currentPattern, selectedPad, index, 0, 0f, 1f, 20000f, 0.707f, 0f, 1f)
                                 }
