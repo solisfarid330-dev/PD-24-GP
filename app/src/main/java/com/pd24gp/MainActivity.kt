@@ -1859,7 +1859,6 @@ class MainActivity : Activity() {
                 setTextColor(instrumentInk)
                 setLineSpacing(dp(3).toFloat(), 1f)
                 setPadding(dp(3), dp(7), dp(3), dp(5))
-                textIsSelectable = true
             })
         }
         section("01  /  QUICK START",
