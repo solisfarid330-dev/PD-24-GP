@@ -658,6 +658,33 @@ class MainActivity : Activity() {
         }
     }
 
+    // Compact checkered-flag mark used where redundant status/section labels were removed.
+    private fun checkeredFlagRule(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(2), 0, dp(2), 0)
+            addView(View(this@MainActivity).apply { setBackgroundColor(Color.WHITE) },
+                LinearLayout.LayoutParams(0, dp(1), 1f))
+            val flag = GridLayout(this@MainActivity).apply {
+                columnCount = 8
+                rowCount = 2
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+            }
+            for (row in 0 until 2) for (column in 0 until 8) {
+                flag.addView(View(this@MainActivity).apply {
+                    setBackgroundColor(if ((row + column) % 2 == 0) Color.WHITE else Color.rgb(23, 23, 23))
+                }, GridLayout.LayoutParams().apply {
+                    width = dp(5); height = dp(5)
+                    setMargins(0, 0, 0, 0)
+                })
+            }
+            addView(flag, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18)))
+            addView(View(this@MainActivity).apply { setBackgroundColor(Color.WHITE) },
+                LinearLayout.LayoutParams(0, dp(1), 1f))
+        }
+    }
+
     // Centered silkscreen legends between continuous white instrument rules.
     private fun cockpitRule(label: String, code: String = ""): LinearLayout {
         return LinearLayout(this).apply {
@@ -758,7 +785,7 @@ class MainActivity : Activity() {
         root.addView(raceDisplay, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
             bottomMargin = dp(3)
         })
-        root.addView(cockpitRule("PERFORMANCE CONTROLS", "01"),
+        root.addView(checkeredFlagRule(),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22)))
 
         val functionControls = LinearLayout(this).apply {
@@ -1268,7 +1295,7 @@ class MainActivity : Activity() {
             setPadding(dp(5), 0, dp(5), 0)
             background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
         }
-        root.addView(audioStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(15)))
+        root.addView(checkeredFlagRule(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(15)))
         val audioControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         startAudioButton = compactButton("START AUDIO") {
             audioDesired = true
