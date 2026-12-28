@@ -973,7 +973,7 @@ class MainActivity : Activity() {
                     rowSpec = GridLayout.spec(GridLayout.UNDEFINED)
                     setMargins(dp(2), dp(2), dp(2), dp(2))
                 }
-                text = (index + 1).toString().padStart(2, '0') + "\n" + if (index < 8) "MEL" else "DRM"
+                text = if (index < 8) (index + 1).toString().padStart(2, '0') + "  " + assignedMelodicLabel(index) else (index + 1).toString().padStart(2, '0') + "\nDRM"
                 typeface = Typeface.create("monospace", Typeface.BOLD)
                 letterSpacing = 0.015f
                 setLineSpacing(0f, 0.94f)
@@ -1045,7 +1045,7 @@ class MainActivity : Activity() {
                                     sliceMode = false
                                     sampleStatus.text = "DRUM SAMPLE IS EMPTY"
                                 }
-                            } else if (selectedPad < 8 && melodicScaledMode[selectedPad] && armedControl == null && !sliceMode && index != selectedPad) {
+                            } else if (selectedPad < 8 && melodicScaledMode[selectedPad] && armedControl == null && !sliceMode && index >= 8) {
                                 val pitch = scaledPitchForNote(selectedPad, index)
                                 selectedNoteIndex = index
                                 if (sequencerEditMode && sequencerPlaying) {
