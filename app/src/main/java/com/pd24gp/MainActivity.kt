@@ -711,6 +711,19 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         topActions.addView(TextView(this).apply {
+            val brand = android.text.SpannableString("PD-24 GP")
+            brand.setSpan(android.text.style.ForegroundColorSpan(Color.rgb(233, 223, 200)), 0, 5, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            brand.setSpan(android.text.style.ForegroundColorSpan(Color.rgb(232, 117, 39)), 6, 8, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text = brand
+            textSize = 21f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC)
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            letterSpacing = -0.015f
+            includeFontPadding = true
+            setPadding(0, 0, dp(8), 0)
+            contentDescription = "PD-24 GP portable sampling system"
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        topActions.addView(TextView(this).apply {
             text = "PROJECTS"; textSize = 9f
             typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
             setTextColor(instrumentInk)
@@ -718,7 +731,6 @@ class MainActivity : Activity() {
             includeFontPadding = true
             maxLines = 1; isSingleLine = true
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 0)
             background = instrumentSurface(buttonBackground, instrumentEdge)
             isClickable = true; isFocusable = true
             setOnClickListener { showProjectMenu() }
@@ -731,24 +743,10 @@ class MainActivity : Activity() {
             includeFontPadding = true
             maxLines = 1; isSingleLine = true
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 0)
             background = instrumentSurface(buttonBackground, instrumentEdge)
             isClickable = true; isFocusable = true
             setOnClickListener { showPlaybackSettings() }
         }, LinearLayout.LayoutParams(dp(88), dp(40)))
-        topActions.addView(TextView(this).apply {
-            val brand = android.text.SpannableString("PD-24 GP")
-            brand.setSpan(android.text.style.ForegroundColorSpan(Color.rgb(233, 223, 200)), 0, 5, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            brand.setSpan(android.text.style.ForegroundColorSpan(Color.rgb(232, 117, 39)), 6, 8, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            text = brand
-            textSize = 21f
-            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC)
-            gravity = Gravity.CENTER_VERTICAL or Gravity.END
-            letterSpacing = -0.015f
-            includeFontPadding = false
-            setPadding(dp(8), 0, dp(2), 0)
-            contentDescription = "PD-24 GP portable sampling system"
-        }, LinearLayout.LayoutParams(0, dp(48), 1f))
         root.addView(topActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         root.addView(cockpitRule("PERFORMANCE DISPLAY"),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
