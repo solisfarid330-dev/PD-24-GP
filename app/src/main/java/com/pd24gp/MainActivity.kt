@@ -65,13 +65,14 @@ class MainActivity : Activity() {
         private const val SAMPLE_RATE = 48000
         private const val MIC_CAPTURE_SECONDS = 2
         private const val PROJECT_MAGIC = 0x50443234
-        private const val PROJECT_VERSION = 4
+        private const val PROJECT_VERSION = 5
         private const val MAX_PROJECT_SAMPLE_FRAMES = SAMPLE_RATE * 40
         init { System.loadLibrary("pd24_audio") }
 
         @JvmStatic external fun nativeStart(): Boolean
         @JvmStatic external fun nativeStop()
         @JvmStatic external fun nativeTriggerPad(pad: Int)
+        @JvmStatic external fun nativeTriggerPadWithPitch(pad: Int, pitchSemitones: Float)
         @JvmStatic external fun nativeTriggerSlice(pad: Int, sliceIndex: Int, sliceCount: Int)
         @JvmStatic external fun nativeSetPadTone(pad: Int, pitchSemitones: Float, volume: Float)
         @JvmStatic external fun nativeSetPadFilter(pad: Int, cutoffHz: Float, resonanceQ: Float)
@@ -102,7 +103,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeGetActivePattern(): Int
         @JvmStatic external fun nativeGetPatternSteps(pattern: Int): BooleanArray
         @JvmStatic external fun nativeSetLiveRecording(enabled: Boolean, quantizeSteps: Int)
-        @JvmStatic external fun nativeRecordLivePad(pad: Int)
+        @JvmStatic external fun nativeRecordLivePad(pad: Int, pitchSemitones: Float)
         @JvmStatic external fun nativeSetSwing(percent: Int)
         @JvmStatic external fun nativeSetPatternChain(patterns: IntArray)
         @JvmStatic external fun nativeBeginRecording(): Boolean
@@ -122,6 +123,13 @@ class MainActivity : Activity() {
     private lateinit var micButton: Button
     private val loadedPads = BooleanArray(16)
     private val padPitchSemitones = FloatArray(16)
+    private val melodicScaledMode = BooleanArray(16)
+    private val melodicRoot = IntArray(16)
+    private val melodicScale = IntArray(16)
+    private val melodicOctave = IntArray(16) { 4 }
+    private var selectedNoteIndex = 0
+    private var selectedEditStep = 0
+    private lateinit var melodicSetupButton: Button
     private val padVolume = FloatArray(16) { 100f }
     private val padFilterCutoff = FloatArray(16) { 20000f }
     private val padFilterResonance = FloatArray(16) { 0.707f }
@@ -192,7 +200,8 @@ class MainActivity : Activity() {
         val pitch: FloatArray, val volume: FloatArray,
         val cutoff: FloatArray, val resonance: FloatArray, val trimStart: FloatArray,
         val trimLength: FloatArray, val steps: Array<Array<BooleanArray>>,
-        val effects: Array<IntArray>, val locks: Array<Array<Array<StepParameterLock>>>, val samples: Array<FloatArray>, val sampleRates: IntArray
+        val effects: Array<IntArray>, val locks: Array<Array<Array<StepParameterLock>>>, val samples: Array<FloatArray>, val sampleRates: IntArray,
+        val scaledMode: BooleanArray, val roots: IntArray, val scales: IntArray, val octaves: IntArray
     )
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
