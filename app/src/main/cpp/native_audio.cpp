@@ -494,7 +494,10 @@ private:
             if (lockMask & 16) trimStart = lock.trimStart.load(std::memory_order_relaxed);
             if (lockMask & 32) trimLength = lock.trimLength.load(std::memory_order_relaxed);
         }
-        selected->pitchLocked = (lockMask & 1) != 0;
+        // A direct melodic-note trigger supplies a per-voice pitch override even
+        // when there is no sequencer step lock. Keep that ratio on the voice instead
+        // of falling back to the pad's shared pitch parameter during rendering.
+        selected->pitchLocked = (lockMask & 1) != 0 || pitchOverride < 9998.0f;
         selected->volumeLocked = (lockMask & 2) != 0;
         selected->filterLocked = (lockMask & (4 | 8)) != 0;
         selected->lockedPitchRatio = pitchRatio;
