@@ -1778,8 +1778,25 @@ class MainActivity : Activity() {
         }
         val preferences = getSharedPreferences("pd24_settings", MODE_PRIVATE)
         val retrigger = preferences.getBoolean("retrigger_mode", false)
+        val playbackLabel = if (retrigger) "PLAYBACK MODE  •  RETRIGGER" else "PLAYBACK MODE  •  OVERLAP"
         AlertDialog.Builder(this)
             .setTitle("SETTINGS")
+            .setItems(arrayOf(playbackLabel, "USER MANUAL", "RESET TO DEFAULTS")) { _, which ->
+                when (which) {
+                    0 -> showPlaybackModePicker()
+                    1 -> showUserManual()
+                    2 -> confirmResetToDefaults()
+                }
+            }
+            .setNegativeButton("CLOSE", null)
+            .show()
+    }
+
+    private fun showPlaybackModePicker() {
+        val preferences = getSharedPreferences("pd24_settings", MODE_PRIVATE)
+        val retrigger = preferences.getBoolean("retrigger_mode", false)
+        AlertDialog.Builder(this)
+            .setTitle("PLAYBACK MODE")
             .setSingleChoiceItems(arrayOf("OVERLAP  •  Stack repeated hits", "RETRIGGER  •  Cut off and restart"), if (retrigger) 1 else 0) { dialog, which ->
                 val enabled = which == 1
                 preferences.edit().putBoolean("retrigger_mode", enabled).apply()
@@ -1788,9 +1805,96 @@ class MainActivity : Activity() {
                 scheduleProjectAutosave()
                 dialog.dismiss()
             }
-            .setNeutralButton("RESET TO DEFAULTS") { _, _ -> confirmResetToDefaults() }
             .setNegativeButton("CLOSE", null)
             .show()
+    }
+
+    private fun showUserManual() {
+        val dialog = android.app.Dialog(this)
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(10))
+            setBackgroundColor(deckBackground)
+        }
+        page.addView(TextView(this).apply {
+            text = "PD-24 GP"
+            textSize = 25f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC)
+            setTextColor(instrumentAmber)
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)))
+        page.addView(TextView(this).apply {
+            text = "PORTABLE SAMPLING SYSTEM  /  OPERATOR'S MANUAL"
+            textSize = 9f
+            typeface = Typeface.MONOSPACE
+            setTextColor(instrumentInk)
+            gravity = Gravity.CENTER
+            letterSpacing = 0.06f
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(24)))
+        page.addView(checkeredFlagRule(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
+
+        val scroll = android.widget.ScrollView(this).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(3), dp(4), dp(3), dp(12))
+        }
+        fun section(heading: String, body: String) {
+            content.addView(TextView(this).apply {
+                text = heading
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                setTextColor(instrumentAmber)
+                letterSpacing = 0.09f
+                setPadding(dp(2), dp(12), dp(2), dp(4))
+            })
+            content.addView(View(this).apply { setBackgroundColor(instrumentEdge) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+            content.addView(TextView(this).apply {
+                text = body
+                textSize = 12f
+                typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                setTextColor(instrumentInk)
+                setLineSpacing(dp(3).toFloat(), 1f)
+                setPadding(dp(3), dp(7), dp(3), dp(5))
+                textIsSelectable = true
+            })
+        }
+        section("01  /  QUICK START",
+            "PD-24 GP is a 16-pad sampler and pattern sequencer. Pads 01–08 are melodic; pads 09–16 are drum/percussion pads. Tap a pad to play its loaded sound. Select a pad before importing or recording audio so the sound goes to the intended location.\n\nThe app starts its audio engine automatically. Use START AUDIO if you stopped it manually. STOP AUDIO silences and stops the engine; it does not erase samples or projects.")
+        section("02  /  LOAD AND MANAGE SAMPLES",
+            "Select the destination pad, then tap IMPORT AUDIO and choose an audio file from Android's file picker. The imported audio is decoded and loaded into that pad. Loading a sample into an occupied pad replaces its current sound.\n\nTap SAMPLES to open the sample manager. It shows all 16 pads, their type, duration, and total sample-memory use. Select a pad there to inspect or manage it. The sample memory limit is 40 seconds in total across the bank.\n\nTo capture sound from the microphone, arm REC and tap the destination pad. Grant microphone permission when Android asks. A capture lasts two seconds; preview it, retry it, or choose USE SAMPLE. Replacing an occupied pad requires confirmation. Use SOUND to leave record selection and return to normal pad selection.")
+        section("03  /  PAD FUNCTIONS",
+            "SOUND: select a pad for editing without triggering it.\nREC: choose a pad to receive a two-second microphone sample.\nSLICE: select a loaded drum pad (09–16), then tap any of the 16 matrix pads to play one slice of that drum sample.\nFX: tap a numbered pad to select an effect. In WRITE mode, the selected effect is stored at the current step; when stopped, it is assigned to step 1. Effect 16 is the dry/no-effect selection.\n\nThe TONE, FILTER, and TRIM controls edit the selected sound. TONE adjusts pitch and volume. FILTER adjusts cutoff and resonance. TRIM adjusts the sample's start and playback length. Changes are saved with the current project.")
+        section("04  /  MELODIC PADS AND NOTES",
+            "Pads 01–08 are melodic. Tap one to play its assigned note. Long-press a melodic pad to assign its note. In chromatic mode, the picker offers chromatic notes.\n\nTap NOTE SETUP (or long-press it) to open melodic setup for the selected melodic pad. Enable SCALED NOTE MODE, then choose a root note, scale, and octave. In scaled mode, the top control switches between PAD NOTES and 16-KEY. PAD NOTES lets each of the eight melodic pads keep its own note assignment. 16-KEY exposes the full 16-note scale keyboard for playing or programming notes.\n\nMelodic settings and per-pad note assignments are stored in the project.")
+        section("05  /  BUILD A PATTERN",
+            "Choose PATTERN, then tap one of the 16 matrix pads to select pattern 01–16. Tap WRITE to enter pattern-edit mode. Select a sound and tap positions on the 16-step sequencer grid to turn that sound's steps on or off. Tap WRITE again to leave edit mode.\n\nTap PLAY to start or stop the sequencer. The pattern and step readouts show the current position. Tap the BPM readout to enter a tempo from 40–240 BPM, or tap TAP repeatedly to estimate tempo from your timing.\n\nCOPY lets you copy the current pattern to another pattern number. If the destination already contains data, confirm before it is overwritten.")
+        section("06  /  SEQUENCER SETUP AND STEP CONTROLS",
+            "Tap SEQ to open PATTERN CHAIN, RECORD QUANTISE, and SWING. A pattern chain accepts pattern numbers 1–16 separated by commas; it repeats until playback is stopped. Leave the chain empty to disable it. Record quantise can snap live recording to 1/16, 1/8, or 1/4-note intervals. Swing adjusts the rhythmic feel.\n\nWhile editing a pattern, select an enabled step to edit its parameter locks. Depending on the active TONE, FILTER, or TRIM page, store the selected sound's pitch/volume, cutoff/resonance, or start/length values for that step. Clear All Locks removes all parameter locks from that step.")
+        section("07  /  PROJECTS, EXPORTS, AND PERFORMANCE",
+            "Tap PROJECTS for SAVE PROJECT AS, LOAD PROJECT, EXPORT PROJECT, and IMPORT PROJECT. Saving stores samples, patterns, effects, sound controls, and melodic settings on this device. Export creates a .pd24 project backup that can be moved or shared; import loads a .pd24 project and replaces the current working session after confirmation. The app also autosaves the working session.\n\nTap PERF REC to record the app's stereo output. Tap STOP & SAVE when finished, then choose a destination for the MP3. The exported performance is stereo at 192 kbps.")
+        section("08  /  PLAYBACK MODE AND RESET",
+            "Open SETTINGS to choose playback mode. OVERLAP allows repeated hits to stack. RETRIGGER cuts off the previous hit and restarts the sound.\n\nRESET TO DEFAULTS restores the starter samples, default sound settings, 120 BPM, Overlap playback, and an empty sequencer. Named saved projects and exported backups are not deleted, but the current working session is replaced. Read the confirmation carefully before resetting.")
+        section("09  /  TROUBLESHOOTING",
+            "No sound: check that the selected pad contains a sample, then check AUDIO status. If the engine was stopped, tap START AUDIO. Confirm the device's media volume is up.\n\nMicrophone sampling unavailable: allow microphone permission for PD-24 GP in Android settings, then return to the app and try REC again.\n\nImport fails or a sample will not load: try a shorter audio file or free sample memory in SAMPLES. The combined sample bank limit is 40 seconds.\n\nA pattern does not play: confirm that steps are enabled in WRITE mode, the correct pattern is selected, and PLAY is active.\n\nBefore experimenting with RESET TO DEFAULTS, save or export any work you want to keep.")
+        scroll.addView(content)
+        page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        page.addView(checkeredFlagRule(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(18)))
+        val close = Button(this).apply {
+            text = "CLOSE MANUAL"
+            isAllCaps = false
+            setTextColor(instrumentInk)
+            background = instrumentSurface(buttonBackground, instrumentEdge)
+            setOnClickListener { dialog.dismiss() }
+        }
+        page.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
+        dialog.setContentView(page)
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     }
 
     private fun confirmResetToDefaults() {
