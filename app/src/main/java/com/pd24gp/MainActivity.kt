@@ -380,19 +380,17 @@ class MainActivity : Activity() {
             val ink = color(2)
             val panel = color(3)
 
-            // One consistent era header and continuous accent rule.
+            // Single-line instrument header: era and engine identity share one row,
+            // leaving a clean, dedicated band for the race scene below the rule.
             val eraTitle = arrayOf("HYBRID / 2022–26", "V10 / 2000–05", "TURBO / 1980–89", "GRAND PRIX / 1958–63")[era]
-            val eraCode = arrayOf("ERS • MGU-K", "V10 • HIGH REV", "TURBO • BOOST", "MECHANICAL")[era]
+            val eraCode = arrayOf("ERS • MGU-K", "HIGH REV", "BOOST", "MECHANICAL")[era]
             text(canvas, eraTitle, 8f, 12f, 7f, ink, true)
+            text(canvas, eraCode, split - 8f, 12f, 5.2f, accent, true, Paint.Align.RIGHT)
             line(canvas, 7f, 16f, split - 7f, 16f, warm, 1.15f)
-            canvas.save()
-            canvas.clipRect(7f, 17f, split - 7f, 25f)
-            fittedText(canvas, eraCode, 8f, 23f, split - 18f, 5f, accent, true, Paint.Align.LEFT)
-            canvas.restore()
-            // Hard clip the complete race scene to the left instrument bay.
+            // The scene starts below the header rule; no text is drawn over artwork.
             val raceLeft = 7f
             val raceRight = split - 7f
-            val raceTop = h * 0.27f
+            val raceTop = h * 0.33f
             val raceBottom = h * 0.88f
             canvas.save()
             canvas.clipRect(raceLeft, raceTop, raceRight, raceBottom)
@@ -418,8 +416,10 @@ class MainActivity : Activity() {
             text(canvas, arrayOf("ERS OUTPUT / SOUND ACTIVITY", "RPM / SOUND ACTIVITY", "BOOST / SOUND ACTIVITY", "RPM / SOUND ACTIVITY")[era], rx, 12f, 6f, ink, true)
             line(canvas, rx, 16f, w - 7f, 16f, warm, 1.15f)
             val gaugeCx = rx + rw * .24f
-            val gaugeCy = h * .46f
-            val gaugeRadius = minOf(rw * .19f, h * .16f)
+            // Keep the dial's outer tick labels comfortably below its header rule.
+            // Retain a substantial face size instead of shrinking it to clear the rule.
+            val gaugeCy = h * .55f
+            val gaugeRadius = minOf(rw * .19f, h * .17f)
             drawEraGauge(canvas, era, gaugeCx, gaugeCy, gaugeRadius, smoothedLevel, accent, warm, ink)
             val mapX = rx + rw * .73f
             drawTrackMap(canvas, mapX, gaugeCy, rw * .49f, h * .35f, accent)
