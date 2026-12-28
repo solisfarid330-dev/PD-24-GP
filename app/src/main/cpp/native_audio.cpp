@@ -838,6 +838,21 @@ Java_com_pd24gp_MainActivity_nativeSetStepParameterLock(JNIEnv*, jclass, jint pa
     lock.mask.store(mask & 63, std::memory_order_release);
 }
 
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_pd24gp_MainActivity_nativeGetPatternPitchLocks(JNIEnv* env, jclass, jint pattern) {
+    if (pattern < 0 || pattern >= kPatternCount) return nullptr;
+    std::array<jfloat, kPadCount * kStepCount * 2> values{};
+    for (int pad = 0; pad < kPadCount; ++pad) for (int step = 0; step < kStepCount; ++step) {
+        const auto& lock = gParameterLocks[static_cast<size_t>(pattern)][static_cast<size_t>(pad)][static_cast<size_t>(step)];
+        const size_t index = static_cast<size_t>((pad * kStepCount + step) * 2);
+        values[index] = static_cast<jfloat>(lock.mask.load(std::memory_order_acquire));
+        values[index + 1] = lock.pitch.load(std::memory_order_relaxed);
+    }
+    jfloatArray result = env->NewFloatArray(static_cast<jsize>(values.size()));
+    if (result != nullptr) env->SetFloatArrayRegion(result, 0, static_cast<jsize>(values.size()), values.data());
+    return result;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_pd24gp_MainActivity_nativePatternHasParameterLocks(JNIEnv*, jclass, jint pattern) {
     if (pattern < 0 || pattern >= kPatternCount) return JNI_FALSE;
