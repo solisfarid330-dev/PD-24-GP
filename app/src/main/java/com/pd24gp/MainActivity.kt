@@ -392,8 +392,8 @@ class MainActivity : Activity() {
             // Hard clip the complete race scene to the left instrument bay.
             val raceLeft = 7f
             val raceRight = split - 7f
-            val raceTop = h * 0.20f
-            val raceBottom = h * 0.92f
+            val raceTop = h * 0.27f
+            val raceBottom = h * 0.88f
             canvas.save()
             canvas.clipRect(raceLeft, raceTop, raceRight, raceBottom)
             drawRaceBackdrop(canvas, raceLeft, raceTop, raceRight - raceLeft, raceBottom - raceTop, accent, warm)
@@ -418,8 +418,8 @@ class MainActivity : Activity() {
             text(canvas, arrayOf("ERS OUTPUT / SOUND ACTIVITY", "RPM / SOUND ACTIVITY", "BOOST / SOUND ACTIVITY", "RPM / SOUND ACTIVITY")[era], rx, 12f, 6f, ink, true)
             line(canvas, rx, 16f, w - 7f, 16f, warm, 1.15f)
             val gaugeCx = rx + rw * .24f
-            val gaugeCy = h * .405f
-            val gaugeRadius = minOf(rw * .205f, h * .205f)
+            val gaugeCy = h * .46f
+            val gaugeRadius = minOf(rw * .19f, h * .16f)
             drawEraGauge(canvas, era, gaugeCx, gaugeCy, gaugeRadius, smoothedLevel, accent, warm, ink)
             val mapX = rx + rw * .73f
             drawTrackMap(canvas, mapX, gaugeCy, rw * .49f, h * .35f, accent)
