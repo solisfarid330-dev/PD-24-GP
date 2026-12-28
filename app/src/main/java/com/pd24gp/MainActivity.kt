@@ -368,7 +368,6 @@ class MainActivity : Activity() {
             val eraCode = arrayOf("ERS • MGU-K", "V10 • HIGH REV", "TURBO • BOOST", "MECHANICAL")[era]
             text(canvas, eraTitle, 8f, 12f, 7f, ink, true)
             line(canvas, 7f, 16f, split - 7f, 16f, warm, 1.15f)
-            text(canvas, eraCode, 8f, 23f, 5f, accent, true)
             // Hard clip the complete race scene to the left instrument bay.
             val raceLeft = 7f
             val raceRight = split - 7f
@@ -379,6 +378,9 @@ class MainActivity : Activity() {
             drawRaceBackdrop(canvas, raceLeft, raceTop, raceRight - raceLeft, raceBottom - raceTop, accent, warm)
             drawSpriteCar(canvas, raceLeft, raceTop, raceRight - raceLeft, raceBottom - raceTop, warm)
             canvas.restore()
+            // Draw the original-size era/engine label after the car scene so it
+            // remains legible without changing any instrument or scene geometry.
+            text(canvas, eraCode, 8f, 23f, 5f, accent, true)
             text(canvas, arrayOf("MODERN  /  2022–26", "EARLY 2000s  /  V10", "1980s  /  TURBO", "CLASSIC  /  1958–63")[era],
                 split * 0.5f, h - 5f, 6f, ink, false, Paint.Align.CENTER)
 
