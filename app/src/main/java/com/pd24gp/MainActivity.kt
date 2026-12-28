@@ -1154,6 +1154,13 @@ class MainActivity : Activity() {
         modeHeader.addView(trimModeButton, LinearLayout.LayoutParams(dp(52), dp(28)).apply { rightMargin = dp(5) })
         modeHeader.addView(toneTitle, LinearLayout.LayoutParams(0, dp(20), 1f))
         tonePanel.addView(modeHeader, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)))
+        melodicSetupButton = Button(this).apply {
+            text = "CHROMATIC  /  NOTE SETUP"
+            textSize = 9f; isAllCaps = false; minHeight = 0; minimumHeight = 0
+            setPadding(dp(4), 0, dp(4), 0)
+            setOnClickListener { if (selectedPad < 8) showMelodicSetupDialog() }
+        }
+        tonePanel.addView(melodicSetupButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)).apply { topMargin = dp(2); bottomMargin = dp(2) })
         tonePanel.addView(View(this).apply { setBackgroundColor(instrumentEdge) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { bottomMargin = dp(2) })
 
