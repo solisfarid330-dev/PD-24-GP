@@ -129,6 +129,7 @@ class MainActivity : Activity() {
     private val melodicScale = IntArray(16)
     private val melodicOctave = IntArray(16) { 4 }
     private val melodicPadNoteIndex = IntArray(8) { 24 }
+    private var melodicKeyboardMode = false
     private var selectedNoteIndex = 0
     private var selectedEditStep = 0
     private lateinit var melodicSetupButton: Button
@@ -1045,7 +1046,7 @@ class MainActivity : Activity() {
                                     sliceMode = false
                                     sampleStatus.text = "DRUM SAMPLE IS EMPTY"
                                 }
-                            } else if (selectedPad < 8 && melodicScaledMode[selectedPad] && armedControl == null && !sliceMode && index >= 8) {
+                            } else if (selectedPad < 8 && melodicScaledMode[selectedPad] && melodicKeyboardMode && armedControl == null && !sliceMode) {
                                 val pitch = scaledPitchForNote(selectedPad, index)
                                 selectedNoteIndex = index
                                 if (sequencerEditMode && sequencerPlaying) {
@@ -1196,7 +1197,15 @@ class MainActivity : Activity() {
             text = "CHROMATIC  /  NOTE SETUP"
             textSize = 9f; isAllCaps = false; minHeight = 0; minimumHeight = 0
             setPadding(dp(4), 0, dp(4), 0)
-            setOnClickListener { if (selectedPad < 8) showMelodicSetupDialog() }
+            setOnClickListener {
+                if (selectedPad < 8 && melodicScaledMode[selectedPad]) {
+                    melodicKeyboardMode = !melodicKeyboardMode
+                    refreshPadVisuals(); refreshToneControls()
+                } else if (selectedPad < 8) showMelodicSetupDialog()
+            }
+            setOnLongClickListener {
+                if (selectedPad < 8) { showMelodicSetupDialog(); true } else false
+            }
         }
         tonePanel.addView(melodicSetupButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)).apply { topMargin = dp(2); bottomMargin = dp(2) })
         tonePanel.addView(View(this).apply { setBackgroundColor(instrumentEdge) },
@@ -2466,7 +2475,7 @@ class MainActivity : Activity() {
                 if (sliceMode) {
                     text = "SL " + (index + 1).toString().padStart(2, '0')
                     background = instrumentSurface(if (index == lastTriggeredSlice) instrumentAmber else buttonBackground)
-                } else if (selectedPad < 8 && melodicScaledMode[selectedPad] && armedControl == null) {
+                } else if (selectedPad < 8 && melodicScaledMode[selectedPad] && melodicKeyboardMode && armedControl == null) {
                     text = noteLabel(selectedPad, index)
                     val lock = stepParameterLocks[currentPattern][selectedPad][selectedEditStep]
                     val isSelectedNote = (lock.mask and 1) != 0 && kotlin.math.abs(lock.pitch - scaledPitchForNote(selectedPad, index)) < 0.01f
@@ -2507,7 +2516,7 @@ class MainActivity : Activity() {
             melodicSetupButton.isEnabled = selectedPad < 8
             melodicSetupButton.alpha = if (selectedPad < 8) 1f else 0.35f
             melodicSetupButton.text = if (selectedPad < 8 && melodicScaledMode[selectedPad])
-                "SCALED / " + noteNames[melodicRoot[selectedPad]] + " " + scaleNames[melodicScale[selectedPad]] + " / OCT " + melodicOctave[selectedPad]
+                "SCALED / " + (if (melodicKeyboardMode) "16-KEY" else "PAD NOTES") + " • " + noteNames[melodicRoot[selectedPad]] + " " + scaleNames[melodicScale[selectedPad]]
             else "CHROMATIC / NOTE SETUP"
         }
         setInstrumentButton(toneModeButton, !filterMode && !trimMode)
