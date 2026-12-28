@@ -97,14 +97,11 @@ private class BrandingSplashView(context: android.content.Context) : View(contex
 
         paint.typeface = bold
         paint.textSize = 11f * unit
-        paint.letterSpacing = .14f
         paint.color = black
         canvas.drawText("PORTABLE SAMPLING SYSTEM", cx, brandY + 26f*unit, paint)
         paint.typeface = regular
         paint.textSize = 9f * unit
-        paint.letterSpacing = .24f
         canvas.drawText("PERX ENGINEERING", cx, brandY + 47f*unit, paint)
-        paint.letterSpacing = 0f
 
         // Racing stripes and checker panels along the lower edge.
         paint.color = black
