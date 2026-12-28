@@ -1493,7 +1493,7 @@ class MainActivity : Activity() {
         val locks = Array(16) { Array(16) { Array(16) { StepParameterLock() } } }
         if (version >= 3) for (p in 0 until 16) for (track in 0 until 16) for (step in 0 until 16) {
             val mask = input.readInt().also { require(it in 0..63) }
-            val pitchValue = input.readFloat().also { require(it.isFinite() && it in -36f..36f) }
+            val pitchValue = input.readFloat().also { require(it.isFinite() && it in -72f..72f) }
             val volumeValue = input.readFloat().also { require(it.isFinite() && it in 0f..1f) }
             val cutoffValue = input.readFloat().also { require(it.isFinite() && it in 20f..20000f) }
             val resonanceValue = input.readFloat().also { require(it.isFinite() && it in 0.5f..10f) }
@@ -2345,7 +2345,7 @@ class MainActivity : Activity() {
     )
     private fun scaledPitchForNote(pad: Int, noteIndex: Int): Float {
         val scale = scaleIntervals[melodicScale[pad].coerceIn(0, scaleIntervals.lastIndex)]
-        return (melodicRoot[pad] + (melodicOctave[pad] - 4) * 12 + scale[noteIndex % scale.size] + (noteIndex / scale.size) * 12 + padPitchSemitones[pad]).coerceIn(-36f, 36f)
+        return (melodicRoot[pad] + (melodicOctave[pad] - 4) * 12 + scale[noteIndex % scale.size] + (noteIndex / scale.size) * 12 + padPitchSemitones[pad]).coerceIn(-72f, 72f)
     }
     private fun noteLabel(pad: Int, noteIndex: Int): String {
         val scale = scaleIntervals[melodicScale[pad].coerceIn(0, scaleIntervals.lastIndex)]
