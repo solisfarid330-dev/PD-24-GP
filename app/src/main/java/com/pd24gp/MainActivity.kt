@@ -2403,6 +2403,13 @@ class MainActivity : Activity() {
     private fun refreshToneControls() {
         val modeName = when { filterMode -> "FILTER"; trimMode -> "TRIM"; else -> "TONE" }
         toneTitle.text = "$modeName  /  SOUND ${String.format(Locale.US, "%02d", selectedPad + 1)}"
+        if (::melodicSetupButton.isInitialized) {
+            melodicSetupButton.isEnabled = selectedPad < 8
+            melodicSetupButton.alpha = if (selectedPad < 8) 1f else 0.35f
+            melodicSetupButton.text = if (selectedPad < 8 && melodicScaledMode[selectedPad])
+                "SCALED / " + noteNames[melodicRoot[selectedPad]] + " " + scaleNames[melodicScale[selectedPad]] + " / OCT " + melodicOctave[selectedPad]
+            else "CHROMATIC / NOTE SETUP"
+        }
         setInstrumentButton(toneModeButton, !filterMode && !trimMode)
         setInstrumentButton(filterModeButton, filterMode, instrumentTeal)
         setInstrumentButton(trimModeButton, trimMode, instrumentAmber)
