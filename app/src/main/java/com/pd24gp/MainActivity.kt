@@ -1409,7 +1409,7 @@ class MainActivity : Activity() {
             quantizeSteps, swingPercent, patternChain.clone(),
             padPitchSemitones.clone(), padVolume.clone(), padFilterCutoff.clone(),
             padFilterResonance.clone(), padTrimStart.clone(), padTrimLength.clone(),
-            steps, effects, locks, samples, sampleRates
+            steps, effects, locks, samples, sampleRates, melodicScaledMode.clone(), melodicRoot.clone(), melodicScale.clone(), melodicOctave.clone()
         )
     }
 
@@ -1436,6 +1436,10 @@ class MainActivity : Activity() {
             val data = snapshot.samples[pad]
             out.writeInt(snapshot.sampleRates[pad]); out.writeInt(data.size)
             for (sample in data) out.writeFloat(sample)
+        }
+        for (pad in 0 until 8) {
+            out.writeBoolean(snapshot.scaledMode[pad])
+            out.writeInt(snapshot.roots[pad]); out.writeInt(snapshot.scales[pad]); out.writeInt(snapshot.octaves[pad])
         }
     }
 
@@ -1507,8 +1511,18 @@ class MainActivity : Activity() {
                 input.readFloat().also { value -> require(value.isFinite() && value in -1.01f..1.01f) }
             }
         }
+        val scaledMode = BooleanArray(16)
+        val roots = IntArray(16)
+        val scales = IntArray(16)
+        val octaves = IntArray(16) { 4 }
+        if (version >= 5) for (pad in 0 until 8) {
+            scaledMode[pad] = input.readBoolean()
+            roots[pad] = input.readInt().also { require(it in 0..11) }
+            scales[pad] = input.readInt().also { require(it in 0..6) }
+            octaves[pad] = input.readInt().also { require(it in 2..6) }
+        }
         return ProjectSnapshot(name, tempo, selected, pattern, retrigger, quantize, swing, chain, pitch, volume, cutoff,
-            resonance, trimStart, trimLength, steps, effects, locks, samples, rates)
+            resonance, trimStart, trimLength, steps, effects, locks, samples, rates, scaledMode, roots, scales, octaves)
     }
 
     private fun readProjectFile(file: File): ProjectSnapshot {
@@ -1531,6 +1545,10 @@ class MainActivity : Activity() {
         currentProjectName = snapshot.name; sequencerPlaying = false; sequencerEditMode = false; armedControl = null
         quantizeSteps = snapshot.quantizeSteps; swingPercent = snapshot.swingPercent
         patternChain = snapshot.patternChain.clone()
+        snapshot.scaledMode.copyInto(melodicScaledMode)
+        snapshot.roots.copyInto(melodicRoot)
+        snapshot.scales.copyInto(melodicScale)
+        snapshot.octaves.copyInto(melodicOctave)
         nativeSetSwing(swingPercent); nativeSetPatternChain(patternChain); nativeSetLiveRecording(false, quantizeSteps)
         for (pad in 0 until 16) {
             padPitchSemitones[pad] = snapshot.pitch[pad]; padVolume[pad] = snapshot.volume[pad]
