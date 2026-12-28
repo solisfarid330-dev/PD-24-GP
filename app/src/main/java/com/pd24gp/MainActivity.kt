@@ -2366,6 +2366,15 @@ class MainActivity : Activity() {
                 if (sliceMode) {
                     text = "SL " + (index + 1).toString().padStart(2, '0')
                     background = instrumentSurface(if (index == lastTriggeredSlice) instrumentAmber else buttonBackground)
+                } else if (selectedPad < 8 && melodicScaledMode[selectedPad] && armedControl == null) {
+                    text = noteLabel(selectedPad, index)
+                    val lock = stepParameterLocks[currentPattern][selectedPad][selectedEditStep]
+                    val isSelectedNote = (lock.mask and 1) != 0 && kotlin.math.abs(lock.pitch - scaledPitchForNote(selectedPad, index)) < 0.01f
+                    background = instrumentSurface(when {
+                        sequencerEditMode && isSelectedNote -> instrumentAmber
+                        selectedNoteIndex == index -> instrumentTeal
+                        else -> buttonBackground
+                    })
                 } else if (sequencerEditMode && !sequencerPlaying) {
                     val hasLock = stepParameterLocks[currentPattern][selectedPad][index].mask != 0
                     text = (index + 1).toString().padStart(2, '0') + if (hasLock) "  *" else ""
