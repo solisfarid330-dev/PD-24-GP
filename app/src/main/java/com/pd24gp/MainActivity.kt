@@ -1061,6 +1061,7 @@ class MainActivity : Activity() {
                                         val old = stepParameterLocks[currentPattern][selectedPad][step]
                                         val saved = old.copy(mask = old.mask or 1, pitch = pitch)
                                         stepParameterLocks[currentPattern][selectedPad][step] = saved
+                                        nativeTriggerPadWithPitch(selectedPad, pitch)
                                         nativeSetStepParameterLock(currentPattern, selectedPad, step, saved.mask, saved.pitch, saved.volume,
                                             saved.cutoff, saved.resonance, saved.trimStart, saved.trimLength)
                                         sampleStatus.text = "STEP " + (step + 1) + " • " + noteLabel(selectedPad, index) + " ASSIGNED"
