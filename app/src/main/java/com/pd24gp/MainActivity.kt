@@ -97,6 +97,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativePatternHasEffectEvents(pattern: Int): Boolean
         @JvmStatic external fun nativeSetStepParameterLock(pattern: Int, pad: Int, step: Int, mask: Int, pitch: Float, volume: Float, cutoff: Float, resonance: Float, trimStart: Float, trimLength: Float)
         @JvmStatic external fun nativePatternHasParameterLocks(pattern: Int): Boolean
+        @JvmStatic external fun nativeGetPatternPitchLocks(pattern: Int): FloatArray
         @JvmStatic external fun nativeCopyParameterLocks(source: Int, destination: Int)
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
         @JvmStatic external fun nativeGetCurrentStep(): Int
@@ -1393,6 +1394,23 @@ class MainActivity : Activity() {
         uiHandler.postDelayed(projectAutosaveRunnable, delayMs)
     }
 
+    private fun syncPatternPitchLocksFromNative(pattern: Int) {
+        if (pattern !in 0..15) return
+        val values = nativeGetPatternPitchLocks(pattern)
+        if (values.size != 16 * 16 * 2) return
+        for (track in 0 until 16) for (step in 0 until 16) {
+            val index = (track * 16 + step) * 2
+            val mask = values[index].toInt()
+            if ((mask and 1) != 0) {
+                val old = stepParameterLocks[pattern][track][step]
+                val pitch = values[index + 1]
+                if ((old.mask and 1) == 0 || kotlin.math.abs(old.pitch - pitch) > 0.0001f) {
+                    stepParameterLocks[pattern][track][step] = old.copy(mask = old.mask or 1, pitch = pitch)
+                }
+            }
+        }
+    }
+
     private fun captureProjectSnapshot(name: String = currentProjectName): ProjectSnapshot {
         if (sequencerPlaying) currentPattern = nativeGetActivePattern().coerceIn(0, 15)
         val samples = Array(16) { pad -> nativeGetSample(pad) }
@@ -1402,7 +1420,7 @@ class MainActivity : Activity() {
             "Project samples exceed the 40-second shared memory limit"
         }
         val effects = Array(16) { pattern -> IntArray(16) { step -> nativeGetStoredEffectEvent(pattern, step) } }
-        for (pattern in 0 until 16) syncPatternStepsFromNative(pattern)
+        for (pattern in 0 until 16) { syncPatternStepsFromNative(pattern); syncPatternPitchLocksFromNative(pattern) }
         val steps = Array(16) { pattern -> Array(16) { track -> patternSteps[pattern][track].clone() } }
         val locks = Array(16) { p -> Array(16) { t -> Array(16) { st -> stepParameterLocks[p][t][st].copy() } } }
         return ProjectSnapshot(
