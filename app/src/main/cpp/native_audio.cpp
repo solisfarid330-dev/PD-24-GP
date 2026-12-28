@@ -108,6 +108,10 @@ public:
         for (auto& count : observedTriggers_) count = 0;
         for (auto& count : pendingRecordTriggers_) count.store(0);
         for (auto& count : observedRecordTriggers_) count = 0;
+        for (auto& count : pendingPitchTriggers_) count.store(0);
+        for (auto& count : observedPitchTriggers_) count = 0;
+        for (auto& pitch : pendingRecordPitch_) pitch.store(0.0f);
+        for (auto& pitch : pendingTriggerPitch_) pitch.store(0.0f);
         for (auto& padCounts : pendingSliceTriggers_) {
             for (auto& count : padCounts) count.store(0);
         }
@@ -135,8 +139,17 @@ public:
                     .fetch_add(1, std::memory_order_release);
         }
     }
-    void recordLivePad(int pad) {
-        if (pad >= 0 && pad < kPadCount) pendingRecordTriggers_[static_cast<size_t>(pad)].fetch_add(1, std::memory_order_release);
+    void recordLivePad(int pad, float pitchSemitones) {
+        if (pad >= 0 && pad < kPadCount) {
+            pendingRecordPitch_[static_cast<size_t>(pad)].store(std::clamp(pitchSemitones, -36.0f, 36.0f), std::memory_order_relaxed);
+            pendingRecordTriggers_[static_cast<size_t>(pad)].fetch_add(1, std::memory_order_release);
+        }
+    }
+    void triggerPadWithPitch(int pad, float pitchSemitones) {
+        if (pad >= 0 && pad < kPadCount) {
+            pendingTriggerPitch_[static_cast<size_t>(pad)].store(std::clamp(pitchSemitones, -36.0f, 36.0f), std::memory_order_relaxed);
+            pendingPitchTriggers_[static_cast<size_t>(pad)].fetch_add(1, std::memory_order_release);
+        }
     }
 
     void setStep(int pattern, int track, int step, bool enabled) {
@@ -195,6 +208,11 @@ public:
         // Consume every queued pad trigger, not just one boolean event per callback.
         for (int pad = 0; pad < kPadCount; ++pad) {
             const size_t index = static_cast<size_t>(pad);
+            const uint32_t requestedPitch = pendingPitchTriggers_[index].load(std::memory_order_acquire);
+            uint32_t pitchDifference = requestedPitch - observedPitchTriggers_[index];
+            observedPitchTriggers_[index] = requestedPitch;
+            const float requestedSemitones = pendingTriggerPitch_[index].load(std::memory_order_relaxed);
+            while (pitchDifference-- > 0) startVoice(pad, -1, 1, -1, -1, requestedSemitones);
             const uint32_t requested = pendingTriggers_[index].load(std::memory_order_acquire);
             uint32_t difference = requested - observedTriggers_[index];
             observedTriggers_[index] = requested;
@@ -249,6 +267,10 @@ public:
                         target = (currentStep_ + kStepCount - 1) % kStepCount;
                     target = ((target + quantize / 2) / quantize * quantize) % kStepCount;
                     gSteps[static_cast<size_t>(pattern)][static_cast<size_t>(pad)][static_cast<size_t>(target)].store(true, std::memory_order_release);
+                    const float notePitch = pendingRecordPitch_[static_cast<size_t>(pad)].load(std::memory_order_relaxed);
+                    auto& noteLock = gParameterLocks[static_cast<size_t>(pattern)][static_cast<size_t>(pad)][static_cast<size_t>(target)];
+                    noteLock.pitch.store(notePitch, std::memory_order_relaxed);
+                    noteLock.mask.store(noteLock.mask.load(std::memory_order_relaxed) | 1, std::memory_order_release);
                 }
             }
         }
@@ -429,7 +451,7 @@ private:
     struct FilterCoefficients { float a1 = 1.0f; float a2 = 0.0f; float a3 = 0.0f; };
     struct PeakEntry { uint64_t frame = 0; float magnitude = 0.0f; };
 
-    void startVoice(int pad, int sliceIndex = -1, int sliceCount = 1, int lockPattern = -1, int lockStep = -1) {
+    void startVoice(int pad, int sliceIndex = -1, int sliceCount = 1, int lockPattern = -1, int lockStep = -1, float pitchOverride = 9999.0f) {
         if (pad < 0 || pad >= kPadCount || samples_[static_cast<size_t>(pad)].data.empty()) return;
 
         // In retrigger mode, stop this pad's current voices but leave other pads alone.
@@ -455,6 +477,7 @@ private:
         selected->pad = pad;
         const auto& trim = gPadParameters[static_cast<size_t>(pad)];
         float pitchRatio = trim.pitchRatio.load(std::memory_order_relaxed);
+        if (pitchOverride < 9998.0f) pitchRatio = std::pow(2.0f, pitchOverride / 12.0f);
         float volume = trim.volume.load(std::memory_order_relaxed);
         float cutoff = trim.cutoffHz.load(std::memory_order_relaxed);
         float resonance = trim.resonanceQ.load(std::memory_order_relaxed);
@@ -538,6 +561,10 @@ private:
     std::array<uint32_t, kPadCount> observedTriggers_{};
     std::array<std::atomic<uint32_t>, kPadCount> pendingRecordTriggers_{};
     std::array<uint32_t, kPadCount> observedRecordTriggers_{};
+    std::array<std::atomic<float>, kPadCount> pendingRecordPitch_{};
+    std::array<std::atomic<uint32_t>, kPadCount> pendingPitchTriggers_{};
+    std::array<uint32_t, kPadCount> observedPitchTriggers_{};
+    std::array<std::atomic<float>, kPadCount> pendingTriggerPitch_{};
     std::array<std::array<std::atomic<uint32_t>, kStepCount>, kPadCount> pendingSliceTriggers_{};
     std::array<std::array<uint32_t, kStepCount>, kPadCount> observedSliceTriggers_{};
     std::array<Voice, kVoiceCount> voices_{};
@@ -693,6 +720,13 @@ Java_com_pd24gp_MainActivity_nativeTriggerPad(JNIEnv*, jclass, jint pad) {
     if (pad < 0 || pad >= kPadCount) return;
     std::lock_guard<std::mutex> lock(gStreamMutex);
     if (gCallback && streamIsRunning()) gCallback->triggerPad(pad);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_pd24gp_MainActivity_nativeTriggerPadWithPitch(JNIEnv*, jclass, jint pad, jfloat pitchSemitones) {
+    if (pad < 0 || pad >= kPadCount) return;
+    std::lock_guard<std::mutex> lock(gStreamMutex);
+    if (gCallback && streamIsRunning()) gCallback->triggerPadWithPitch(pad, pitchSemitones);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -874,10 +908,10 @@ Java_com_pd24gp_MainActivity_nativeSetLiveRecording(JNIEnv*, jclass, jboolean en
     gLiveRecording.store(enabled == JNI_TRUE, std::memory_order_release);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_pd24gp_MainActivity_nativeRecordLivePad(JNIEnv*, jclass, jint pad) {
+Java_com_pd24gp_MainActivity_nativeRecordLivePad(JNIEnv*, jclass, jint pad, jfloat pitchSemitones) {
     if (pad < 0 || pad >= kPadCount || !gLiveRecording.load(std::memory_order_acquire)) return;
     std::lock_guard<std::mutex> lock(gStreamMutex);
-    if (gCallback && streamIsRunning()) gCallback->recordLivePad(pad);
+    if (gCallback && streamIsRunning()) gCallback->recordLivePad(pad, pitchSemitones);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_pd24gp_MainActivity_nativeSetSwing(JNIEnv*, jclass, jint percent) {
