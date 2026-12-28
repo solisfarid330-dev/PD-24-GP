@@ -931,6 +931,7 @@ class MainActivity : Activity() {
         stepReadout = TextView(this).apply {
             text = "STEP -- / 16"; textSize = 10f; typeface = Typeface.MONOSPACE
             setTextColor(Color.LTGRAY); gravity = Gravity.CENTER
+            setOnClickListener { if (sequencerEditMode && !sequencerPlaying && selectedPad < 8 && melodicScaledMode[selectedPad]) showMelodicStepPicker() }
         }
         tempoReadout = TextView(this).apply {
             text = "120 BPM"; textSize = 10f; typeface = Typeface.MONOSPACE
@@ -1518,7 +1519,7 @@ class MainActivity : Activity() {
         if (version >= 5) for (pad in 0 until 8) {
             scaledMode[pad] = input.readBoolean()
             roots[pad] = input.readInt().also { require(it in 0..11) }
-            scales[pad] = input.readInt().also { require(it in 0..6) }
+            scales[pad] = input.readInt().also { require(it in 0..5) }
             octaves[pad] = input.readInt().also { require(it in 2..6) }
         }
         return ProjectSnapshot(name, tempo, selected, pattern, retrigger, quantize, swing, chain, pitch, volume, cutoff,
@@ -1824,7 +1825,7 @@ class MainActivity : Activity() {
 
         patternReadout.text = "PATTERN 01 / 16"
         tempoReadout.text = "120 BPM"
-        stepReadout.text = "STEP -- / 16"
+        stepReadout.text = if (sequencerEditMode && selectedPad < 8 && melodicScaledMode[selectedPad]) "EDIT " + String.format(Locale.US, "%02d", selectedEditStep + 1) + " / 16" else "STEP -- / 16"
         padStatus.text = "SELECTED PAD: 01"
         sampleStatus.text = "DEFAULTS RESTORED • STARTER BANK LOADED"
         refreshToneControls()
@@ -1864,7 +1865,7 @@ class MainActivity : Activity() {
                 }
                 if (sequencerEditMode) syncPatternStepsFromNative(currentPattern)
                 val step = nativeGetCurrentStep()
-                stepReadout.text = "STEP ${String.format("%02d", step + 1)} / 16"
+                stepReadout.text = if (sequencerEditMode && selectedPad < 8 && melodicScaledMode[selectedPad]) "PLAY " + String.format(Locale.US, "%02d", step + 1) + " / 16" else "STEP " + String.format(Locale.US, "%02d", step + 1) + " / 16"
                 refreshPadVisuals()
             } else {
                 if (sequencerEditMode) syncPatternStepsFromNative(currentPattern)
@@ -2334,7 +2335,7 @@ class MainActivity : Activity() {
     }
 
     private val noteNames = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-    private val scaleNames = arrayOf("MAJOR", "NAT MIN", "HARM MIN", "MAJ PENT", "MIN PENT", "BLUES", "DORIAN")
+    private val scaleNames = arrayOf("MAJOR", "NAT MIN", "HARM MIN", "MAJ PENT", "MIN PENT", "BLUES")
     private val scaleIntervals = arrayOf(
         intArrayOf(0, 2, 4, 5, 7, 9, 11), intArrayOf(0, 2, 3, 5, 7, 8, 10),
         intArrayOf(0, 2, 3, 5, 7, 8, 11), intArrayOf(0, 2, 4, 7, 9),
@@ -2357,7 +2358,7 @@ class MainActivity : Activity() {
         val enabled = CheckBox(this).apply { text = "SCALED NOTE MODE"; isChecked = melodicScaledMode[pad] }
         fun picker(maximum: Int, current: Int, labels: Array<String>) = android.widget.NumberPicker(this).apply { minValue = 0; maxValue = maximum; displayedValues = labels; value = current; wrapSelectorWheel = false }
         val rootPicker = picker(11, melodicRoot[pad], noteNames)
-        val scalePicker = picker(6, melodicScale[pad], scaleNames)
+        val scalePicker = picker(5, melodicScale[pad].coerceIn(0, 5), scaleNames)
         val octavePicker = picker(4, melodicOctave[pad] - 2, arrayOf("2", "3", "4", "5", "6"))
         content.addView(enabled)
         content.addView(TextView(this).apply { text = "ROOT NOTE"; setTextColor(Color.LTGRAY) }); content.addView(rootPicker)
