@@ -1882,7 +1882,7 @@ class MainActivity : Activity() {
                     currentPattern = activePattern
                     patternReadout.text = "PATTERN ${String.format("%02d", currentPattern + 1)} / 16"
                 }
-                if (sequencerEditMode) syncPatternStepsFromNative(currentPattern)
+                if (sequencerEditMode) { syncPatternStepsFromNative(currentPattern); syncPatternPitchLocksFromNative(currentPattern) }
                 val step = nativeGetCurrentStep()
                 stepReadout.text = if (sequencerEditMode && selectedPad < 8 && melodicScaledMode[selectedPad]) "PLAY " + String.format(Locale.US, "%02d", step + 1) + " / 16" else "STEP " + String.format(Locale.US, "%02d", step + 1) + " / 16"
                 refreshPadVisuals()
