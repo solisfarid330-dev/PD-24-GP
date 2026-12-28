@@ -1041,11 +1041,40 @@ class MainActivity : Activity() {
                                     sliceMode = false
                                     sampleStatus.text = "DRUM SAMPLE IS EMPTY"
                                 }
+                            } else if (selectedPad < 8 && melodicScaledMode[selectedPad] && armedControl == null && !sliceMode) {
+                                val pitch = scaledPitchForNote(selectedPad, index)
+                                selectedNoteIndex = index
+                                if (sequencerEditMode && sequencerPlaying) {
+                                    if (loadedPads[selectedPad]) {
+                                        nativeTriggerPadWithPitch(selectedPad, pitch)
+                                        nativeRecordLivePad(selectedPad, pitch)
+                                        scheduleProjectAutosave()
+                                        padStatus.text = "LIVE NOTE • " + noteLabel(selectedPad, index)
+                                        sampleStatus.text = "OVERDUB • NOTE RECORDED ON QUANTISE GRID"
+                                    }
+                                } else if (sequencerEditMode) {
+                                    if (loadedPads[selectedPad]) {
+                                        val step = selectedEditStep.coerceIn(0, 15)
+                                        patternSteps[currentPattern][selectedPad][step] = true
+                                        nativeSetStep(currentPattern, selectedPad, step, true)
+                                        val old = stepParameterLocks[currentPattern][selectedPad][step]
+                                        val saved = old.copy(mask = old.mask or 1, pitch = pitch)
+                                        stepParameterLocks[currentPattern][selectedPad][step] = saved
+                                        nativeSetStepParameterLock(currentPattern, selectedPad, step, saved.mask, saved.pitch, saved.volume,
+                                            saved.cutoff, saved.resonance, saved.trimStart, saved.trimLength)
+                                        sampleStatus.text = "STEP " + (step + 1) + " • " + noteLabel(selectedPad, index) + " ASSIGNED"
+                                        scheduleProjectAutosave()
+                                    } else sampleStatus.text = "LOAD A MELODIC SAMPLE FIRST"
+                                } else if (loadedPads[selectedPad]) {
+                                    nativeTriggerPadWithPitch(selectedPad, pitch)
+                                    padStatus.text = "PLAYING " + noteLabel(selectedPad, index)
+                                    sampleStatus.text = "SCALED NOTE"
+                                } else sampleStatus.text = "LOAD A MELODIC SAMPLE FIRST"
                             } else if (sequencerEditMode && sequencerPlaying) {
                                 selectedPad = index
                                 if (loadedPads[index]) {
                                     nativeTriggerPad(index)
-                                    nativeRecordLivePad(index)
+                                    nativeRecordLivePad(index, padPitchSemitones[index])
                                     scheduleProjectAutosave()
                                     padStatus.text = "LIVE REC • PAD ${index + 1} • PATTERN ${currentPattern + 1}"
                                     sampleStatus.text = "OVERDUB • NOTE ADDED AT ${if (quantizeSteps == 1) "1/16" else if (quantizeSteps == 2) "1/8" else "1/4"} GRID"
