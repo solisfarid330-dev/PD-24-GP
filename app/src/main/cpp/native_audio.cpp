@@ -829,7 +829,7 @@ Java_com_pd24gp_MainActivity_nativeSetStepParameterLock(JNIEnv*, jclass, jint pa
         jfloat pitch, jfloat volume, jfloat cutoff, jfloat resonance, jfloat trimStart, jfloat trimLength) {
     if (pattern < 0 || pattern >= kPatternCount || pad < 0 || pad >= kPadCount || step < 0 || step >= kStepCount) return;
     auto& lock = gParameterLocks[static_cast<size_t>(pattern)][static_cast<size_t>(pad)][static_cast<size_t>(step)];
-    lock.pitch.store(std::clamp(pitch, -12.0f, 12.0f), std::memory_order_relaxed);
+    lock.pitch.store(std::clamp(pitch, -36.0f, 36.0f), std::memory_order_relaxed);
     lock.volume.store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);
     lock.cutoff.store(std::clamp(cutoff, 20.0f, 20000.0f), std::memory_order_relaxed);
     lock.resonance.store(std::clamp(resonance, 0.5f, 10.0f), std::memory_order_relaxed);
