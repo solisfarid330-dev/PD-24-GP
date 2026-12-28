@@ -316,6 +316,23 @@ class MainActivity : Activity() {
             p.textAlign = align
             canvas.drawText(value, x, y, p)
         }
+        private fun fittedText(canvas: Canvas, value: String, x: Float, y: Float,
+                               maxWidth: Float, size: Float, color: Int,
+                               bold: Boolean = false, align: Paint.Align = Paint.Align.CENTER) {
+            p.reset()
+            p.isAntiAlias = true
+            p.color = color
+            p.typeface = if (bold) Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                else Typeface.create("monospace", Typeface.NORMAL)
+            p.textAlign = align
+            p.textSize = size
+            val measured = p.measureText(value)
+            if (measured > maxWidth && measured > 0f) {
+                p.textSize = size * (maxWidth / measured).coerceIn(0.72f, 1f)
+            }
+            canvas.drawText(value, x, y, p)
+        }
+
         private fun line(canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float,
                          color: Int, width: Float = 1f) {
             p.reset(); p.isAntiAlias = true; p.color = color; p.strokeWidth = width
@@ -368,7 +385,10 @@ class MainActivity : Activity() {
             val eraCode = arrayOf("ERS • MGU-K", "V10 • HIGH REV", "TURBO • BOOST", "MECHANICAL")[era]
             text(canvas, eraTitle, 8f, 12f, 7f, ink, true)
             line(canvas, 7f, 16f, split - 7f, 16f, warm, 1.15f)
-            text(canvas, eraCode, 8f, 23f, 5f, accent, true)
+            canvas.save()
+            canvas.clipRect(7f, 17f, split - 7f, 25f)
+            fittedText(canvas, eraCode, 8f, 23f, split - 18f, 5f, accent, true, Paint.Align.LEFT)
+            canvas.restore()
             // Hard clip the complete race scene to the left instrument bay.
             val raceLeft = 7f
             val raceRight = split - 7f
@@ -379,8 +399,15 @@ class MainActivity : Activity() {
             drawRaceBackdrop(canvas, raceLeft, raceTop, raceRight - raceLeft, raceBottom - raceTop, accent, warm)
             drawSpriteCar(canvas, raceLeft, raceTop, raceRight - raceLeft, raceBottom - raceTop, warm)
             canvas.restore()
-            text(canvas, arrayOf("MODERN  /  2022–26", "EARLY 2000s  /  V10", "1980s  /  TURBO", "CLASSIC  /  1958–63")[era],
-                split * 0.5f, h - 5f, 6f, ink, false, Paint.Align.CENTER)
+            // Keep the selected-car caption inside its own left-bay safe area.
+            // The checkered rule below the display reduced available vertical room;
+            // fit long era captions instead of allowing their ends to be clipped.
+            canvas.save()
+            canvas.clipRect(raceLeft, h - 13f, raceRight, h)
+            fittedText(canvas,
+                arrayOf("MODERN  /  2022–26", "EARLY 2000s  /  V10", "1980s  /  TURBO", "CLASSIC  /  1958–63")[era],
+                (raceLeft + raceRight) * 0.5f, h - 5f, raceRight - raceLeft - 4f, 6f, ink, false)
+            canvas.restore()
 
             // Fixed telemetry geometry; era variation is confined to the sound gauge.
             // Keep the telemetry layout fixed across eras. Only the sound-activity
