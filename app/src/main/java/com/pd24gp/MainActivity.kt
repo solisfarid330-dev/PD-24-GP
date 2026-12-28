@@ -2286,6 +2286,51 @@ class MainActivity : Activity() {
         }
     }
 
+    private val noteNames = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    private val scaleNames = arrayOf("MAJOR", "NAT MIN", "HARM MIN", "MAJ PENT", "MIN PENT", "BLUES", "DORIAN")
+    private val scaleIntervals = arrayOf(
+        intArrayOf(0, 2, 4, 5, 7, 9, 11), intArrayOf(0, 2, 3, 5, 7, 8, 10),
+        intArrayOf(0, 2, 3, 5, 7, 8, 11), intArrayOf(0, 2, 4, 7, 9),
+        intArrayOf(0, 3, 5, 7, 10), intArrayOf(0, 3, 5, 6, 7, 10),
+        intArrayOf(0, 2, 3, 5, 7, 9, 10)
+    )
+    private fun scaledPitchForNote(pad: Int, noteIndex: Int): Float {
+        val scale = scaleIntervals[melodicScale[pad].coerceIn(0, scaleIntervals.lastIndex)]
+        return (melodicRoot[pad] + (melodicOctave[pad] - 4) * 12 + scale[noteIndex % scale.size] + (noteIndex / scale.size) * 12 + padPitchSemitones[pad]).coerceIn(-36f, 36f)
+    }
+    private fun noteLabel(pad: Int, noteIndex: Int): String {
+        val scale = scaleIntervals[melodicScale[pad].coerceIn(0, scaleIntervals.lastIndex)]
+        val semitones = melodicRoot[pad] + (melodicOctave[pad] - 4) * 12 + scale[noteIndex % scale.size] + (noteIndex / scale.size) * 12
+        val midi = 60 + semitones
+        return noteNames[((midi % 12) + 12) % 12] + (midi / 12 - 1).toString()
+    }
+    private fun showMelodicSetupDialog() {
+        val pad = selectedPad.coerceIn(0, 7)
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), dp(4)) }
+        val enabled = CheckBox(this).apply { text = "SCALED NOTE MODE"; isChecked = melodicScaledMode[pad] }
+        fun picker(maximum: Int, current: Int, labels: Array<String>) = android.widget.NumberPicker(this).apply { minValue = 0; maxValue = maximum; displayedValues = labels; value = current; wrapSelectorWheel = false }
+        val rootPicker = picker(11, melodicRoot[pad], noteNames)
+        val scalePicker = picker(6, melodicScale[pad], scaleNames)
+        val octavePicker = picker(4, melodicOctave[pad] - 2, arrayOf("2", "3", "4", "5", "6"))
+        content.addView(enabled)
+        content.addView(TextView(this).apply { text = "ROOT NOTE"; setTextColor(Color.LTGRAY) }); content.addView(rootPicker)
+        content.addView(TextView(this).apply { text = "SCALE"; setTextColor(Color.LTGRAY) }); content.addView(scalePicker)
+        content.addView(TextView(this).apply { text = "OCTAVE"; setTextColor(Color.LTGRAY) }); content.addView(octavePicker)
+        AlertDialog.Builder(this).setTitle("MELODIC NOTE SETUP").setView(content).setNegativeButton("CANCEL", null)
+            .setPositiveButton("APPLY") { _, _ ->
+                melodicScaledMode[pad] = enabled.isChecked; melodicRoot[pad] = rootPicker.value
+                melodicScale[pad] = scalePicker.value; melodicOctave[pad] = octavePicker.value + 2
+                selectedNoteIndex = 0; refreshToneControls(); refreshPadVisuals(); scheduleProjectAutosave()
+            }.show()
+    }
+    private fun showMelodicStepPicker() {
+        val choices = Array(16) { "STEP " + (it + 1) }
+        AlertDialog.Builder(this).setTitle("CHOOSE STEP").setSingleChoiceItems(choices, selectedEditStep) { dialog, which ->
+            selectedEditStep = which; stepReadout.text = "EDIT " + String.format(Locale.US, "%02d", which + 1) + " / 16"
+            refreshPadVisuals(); dialog.dismiss()
+        }.setNegativeButton("CANCEL", null).show()
+    }
+
     private fun refreshPadVisuals() {
         for (index in 0 until 16) {
             padButtons[index]?.apply {
