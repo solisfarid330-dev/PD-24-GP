@@ -65,7 +65,7 @@ class MainActivity : Activity() {
         private const val SAMPLE_RATE = 48000
         private const val MIC_CAPTURE_SECONDS = 2
         private const val PROJECT_MAGIC = 0x50443234
-        private const val PROJECT_VERSION = 5
+        private const val PROJECT_VERSION = 6
         private const val MAX_PROJECT_SAMPLE_FRAMES = SAMPLE_RATE * 40
         init { System.loadLibrary("pd24_audio") }
 
@@ -128,6 +128,7 @@ class MainActivity : Activity() {
     private val melodicRoot = IntArray(16)
     private val melodicScale = IntArray(16)
     private val melodicOctave = IntArray(16) { 4 }
+    private val melodicPadNoteIndex = IntArray(8) { 24 }
     private var selectedNoteIndex = 0
     private var selectedEditStep = 0
     private lateinit var melodicSetupButton: Button
@@ -202,7 +203,8 @@ class MainActivity : Activity() {
         val cutoff: FloatArray, val resonance: FloatArray, val trimStart: FloatArray,
         val trimLength: FloatArray, val steps: Array<Array<BooleanArray>>,
         val effects: Array<IntArray>, val locks: Array<Array<Array<StepParameterLock>>>, val samples: Array<FloatArray>, val sampleRates: IntArray,
-        val scaledMode: BooleanArray, val roots: IntArray, val scales: IntArray, val octaves: IntArray
+        val scaledMode: BooleanArray, val roots: IntArray, val scales: IntArray, val octaves: IntArray,
+        val melodicPadNotes: IntArray
     )
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -1043,7 +1045,7 @@ class MainActivity : Activity() {
                                     sliceMode = false
                                     sampleStatus.text = "DRUM SAMPLE IS EMPTY"
                                 }
-                            } else if (selectedPad < 8 && melodicScaledMode[selectedPad] && armedControl == null && !sliceMode) {
+                            } else if (selectedPad < 8 && melodicScaledMode[selectedPad] && armedControl == null && !sliceMode && index != selectedPad) {
                                 val pitch = scaledPitchForNote(selectedPad, index)
                                 selectedNoteIndex = index
                                 if (sequencerEditMode && sequencerPlaying) {
@@ -1098,9 +1100,10 @@ class MainActivity : Activity() {
                                 sampleStatus.text = if (enabled) "STEP ${index + 1} ENABLED" else "STEP ${index + 1} CLEARED"
                             } else {
                                 selectedPad = index
-                                padStatus.text = "PLAYING PAD: ${index + 1}"
+                                padStatus.text = if (index < 8) "PLAYING PAD: ${index + 1} • ${assignedMelodicLabel(index)}" else "PLAYING PAD: ${index + 1}"
                                 if (loadedPads[index]) {
-                                    nativeTriggerPad(index); sampleStatus.text = "PLAYING PAD ${index + 1}"
+                                    if (index < 8) nativeTriggerPadWithPitch(index, assignedMelodicPitch(index)) else nativeTriggerPad(index)
+                                    sampleStatus.text = if (index < 8) "PLAYING " + assignedMelodicLabel(index) else "PLAYING PAD ${index + 1}"
                                 } else sampleStatus.text = "EMPTY PAD"
                             }
                         }
@@ -1112,6 +1115,9 @@ class MainActivity : Activity() {
                 setOnLongClickListener {
                     if (sequencerEditMode && !sequencerPlaying) {
                         showStepParameterLockEditor(index)
+                        true
+                    } else if (index < 8 && !sliceMode && armedControl == null) {
+                        showMelodicPadNotePicker(index)
                         true
                     } else false
                 }
@@ -1429,7 +1435,7 @@ class MainActivity : Activity() {
             quantizeSteps, swingPercent, patternChain.clone(),
             padPitchSemitones.clone(), padVolume.clone(), padFilterCutoff.clone(),
             padFilterResonance.clone(), padTrimStart.clone(), padTrimLength.clone(),
-            steps, effects, locks, samples, sampleRates, melodicScaledMode.clone(), melodicRoot.clone(), melodicScale.clone(), melodicOctave.clone()
+            steps, effects, locks, samples, sampleRates, melodicScaledMode.clone(), melodicRoot.clone(), melodicScale.clone(), melodicOctave.clone(), melodicPadNoteIndex.clone()
         )
     }
 
@@ -1461,6 +1467,7 @@ class MainActivity : Activity() {
             out.writeBoolean(snapshot.scaledMode[pad])
             out.writeInt(snapshot.roots[pad]); out.writeInt(snapshot.scales[pad]); out.writeInt(snapshot.octaves[pad])
         }
+        for (pad in 0 until 8) out.writeInt(snapshot.melodicPadNotes[pad])
     }
 
     private fun writeProjectFile(file: File, snapshot: ProjectSnapshot) {
@@ -1535,14 +1542,16 @@ class MainActivity : Activity() {
         val roots = IntArray(16)
         val scales = IntArray(16)
         val octaves = IntArray(16) { 4 }
+        val melodicPadNotes = IntArray(8) { 24 }
         if (version >= 5) for (pad in 0 until 8) {
             scaledMode[pad] = input.readBoolean()
             roots[pad] = input.readInt().also { require(it in 0..11) }
             scales[pad] = input.readInt().also { require(it in 0..5) }
             octaves[pad] = input.readInt().also { require(it in 2..6) }
         }
+        if (version >= 6) for (pad in 0 until 8) melodicPadNotes[pad] = input.readInt().also { require(it in 0..48) }
         return ProjectSnapshot(name, tempo, selected, pattern, retrigger, quantize, swing, chain, pitch, volume, cutoff,
-            resonance, trimStart, trimLength, steps, effects, locks, samples, rates, scaledMode, roots, scales, octaves)
+            resonance, trimStart, trimLength, steps, effects, locks, samples, rates, scaledMode, roots, scales, octaves, melodicPadNotes)
     }
 
     private fun readProjectFile(file: File): ProjectSnapshot {
@@ -1569,6 +1578,7 @@ class MainActivity : Activity() {
         snapshot.roots.copyInto(melodicRoot)
         snapshot.scales.copyInto(melodicScale)
         snapshot.octaves.copyInto(melodicOctave)
+        snapshot.melodicPadNotes.copyInto(melodicPadNoteIndex)
         nativeSetSwing(swingPercent); nativeSetPatternChain(patternChain); nativeSetLiveRecording(false, quantizeSteps)
         for (pad in 0 until 16) {
             padPitchSemitones[pad] = snapshot.pitch[pad]; padVolume[pad] = snapshot.volume[pad]
@@ -2371,6 +2381,46 @@ class MainActivity : Activity() {
         val midi = 60 + semitones
         return noteNames[((midi % 12) + 12) % 12] + (midi / 12 - 1).toString()
     }
+    private fun assignedMelodicPitch(pad: Int): Float = if (melodicScaledMode[pad]) {
+        scaledPitchForNote(pad, melodicPadNoteIndex[pad].coerceIn(0, 15))
+    } else (melodicPadNoteIndex[pad].coerceIn(0, 48) - 24).toFloat() + padPitchSemitones[pad]
+
+    private fun assignedMelodicLabel(pad: Int): String = if (melodicScaledMode[pad]) {
+        noteLabel(pad, melodicPadNoteIndex[pad].coerceIn(0, 15))
+    } else {
+        val midi = 60 + melodicPadNoteIndex[pad].coerceIn(0, 48) - 24
+        noteNames[((midi % 12) + 12) % 12] + (midi / 12 - 1).toString()
+    }
+
+    private fun showMelodicPadNotePicker(pad: Int) {
+        if (pad !in 0..7) return
+        selectedPad = pad
+        val scaled = melodicScaledMode[pad]
+        val labels = if (scaled) Array(16) { noteLabel(pad, it) } else Array(49) { offset ->
+            val midi = 60 + offset - 24
+            noteNames[((midi % 12) + 12) % 12] + (midi / 12 - 1).toString()
+        }
+        val picker = android.widget.NumberPicker(this).apply {
+            minValue = 0; maxValue = labels.lastIndex; displayedValues = labels
+            value = melodicPadNoteIndex[pad].coerceIn(0, labels.lastIndex)
+            wrapSelectorWheel = false
+        }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(4)) }
+        content.addView(TextView(this).apply {
+            text = if (scaled) "NOTE IN SCALE" else "CHROMATIC NOTE"
+            setTextColor(Color.LTGRAY); textSize = 11f
+        })
+        content.addView(picker)
+        AlertDialog.Builder(this).setTitle("PAD " + (pad + 1) + " • ASSIGN NOTE").setView(content)
+            .setNegativeButton("CANCEL", null)
+            .setPositiveButton("SET NOTE") { _, _ ->
+                melodicPadNoteIndex[pad] = picker.value
+                selectedPad = pad
+                refreshPadVisuals(); refreshToneControls(); scheduleProjectAutosave()
+                sampleStatus.text = "PAD " + (pad + 1) + " ASSIGNED • " + assignedMelodicLabel(pad)
+            }.show()
+    }
+
     private fun showMelodicSetupDialog() {
         val pad = selectedPad.coerceIn(0, 7)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), dp(4)) }
@@ -2386,8 +2436,10 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("MELODIC NOTE SETUP").setView(content).setNegativeButton("CANCEL", null)
             .setPositiveButton("APPLY") { _, _ ->
                 val previousNotes = if (melodicScaledMode[pad] && enabled.isChecked) FloatArray(16) { scaledPitchForNote(pad, it) } else null
+                val modeChanged = melodicScaledMode[pad] != enabled.isChecked
                 melodicScaledMode[pad] = enabled.isChecked; melodicRoot[pad] = rootPicker.value
                 melodicScale[pad] = scalePicker.value; melodicOctave[pad] = octavePicker.value + 2
+                if (modeChanged) melodicPadNoteIndex[pad] = if (enabled.isChecked) 0 else 24
                 if (previousNotes != null) for (pattern in 0 until 16) for (step in 0 until 16) {
                     val lock = stepParameterLocks[pattern][pad][step]
                     if ((lock.mask and 1) != 0) {
