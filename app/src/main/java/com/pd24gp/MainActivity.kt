@@ -4,7 +4,15 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Rect
+import android.graphics.RectF
+import android.util.Base64
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
@@ -18,7 +26,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.content.pm.PackageManager
+import android.content.pm.ActivityInfo
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
@@ -55,13 +65,14 @@ class MainActivity : Activity() {
         private const val SAMPLE_RATE = 48000
         private const val MIC_CAPTURE_SECONDS = 2
         private const val PROJECT_MAGIC = 0x50443234
-        private const val PROJECT_VERSION = 4
+        private const val PROJECT_VERSION = 6
         private const val MAX_PROJECT_SAMPLE_FRAMES = SAMPLE_RATE * 40
         init { System.loadLibrary("pd24_audio") }
 
         @JvmStatic external fun nativeStart(): Boolean
         @JvmStatic external fun nativeStop()
         @JvmStatic external fun nativeTriggerPad(pad: Int)
+        @JvmStatic external fun nativeTriggerPadWithPitch(pad: Int, pitchSemitones: Float)
         @JvmStatic external fun nativeTriggerSlice(pad: Int, sliceIndex: Int, sliceCount: Int)
         @JvmStatic external fun nativeSetPadTone(pad: Int, pitchSemitones: Float, volume: Float)
         @JvmStatic external fun nativeSetPadFilter(pad: Int, cutoffHz: Float, resonanceQ: Float)
@@ -73,6 +84,7 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeIsRunning(): Boolean
         @JvmStatic external fun nativeSampleRate(): Int
         @JvmStatic external fun nativeFramesPerBurst(): Int
+        @JvmStatic external fun nativeGetOutputLevel(): Float
         @JvmStatic external fun nativeSetStep(pattern: Int, track: Int, step: Int, enabled: Boolean)
         @JvmStatic external fun nativeSetPattern(pattern: Int)
         @JvmStatic external fun nativeSetTempo(bpm: Int)
@@ -85,13 +97,14 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativePatternHasEffectEvents(pattern: Int): Boolean
         @JvmStatic external fun nativeSetStepParameterLock(pattern: Int, pad: Int, step: Int, mask: Int, pitch: Float, volume: Float, cutoff: Float, resonance: Float, trimStart: Float, trimLength: Float)
         @JvmStatic external fun nativePatternHasParameterLocks(pattern: Int): Boolean
+        @JvmStatic external fun nativeGetPatternPitchLocks(pattern: Int): FloatArray
         @JvmStatic external fun nativeCopyParameterLocks(source: Int, destination: Int)
         @JvmStatic external fun nativeSetSequencerPlaying(playing: Boolean)
         @JvmStatic external fun nativeGetCurrentStep(): Int
         @JvmStatic external fun nativeGetActivePattern(): Int
         @JvmStatic external fun nativeGetPatternSteps(pattern: Int): BooleanArray
         @JvmStatic external fun nativeSetLiveRecording(enabled: Boolean, quantizeSteps: Int)
-        @JvmStatic external fun nativeRecordLivePad(pad: Int)
+        @JvmStatic external fun nativeRecordLivePad(pad: Int, pitchSemitones: Float)
         @JvmStatic external fun nativeSetSwing(percent: Int)
         @JvmStatic external fun nativeSetPatternChain(patterns: IntArray)
         @JvmStatic external fun nativeBeginRecording(): Boolean
@@ -101,6 +114,8 @@ class MainActivity : Activity() {
     }
 
     private lateinit var audioStatus: TextView
+    private lateinit var raceDisplay: PerformanceDisplayView
+    private var selectedCarEra = 0
     private lateinit var startAudioButton: Button
     private lateinit var stopAudioButton: Button
     private lateinit var padStatus: TextView
@@ -109,6 +124,15 @@ class MainActivity : Activity() {
     private lateinit var micButton: Button
     private val loadedPads = BooleanArray(16)
     private val padPitchSemitones = FloatArray(16)
+    private val melodicScaledMode = BooleanArray(16)
+    private val melodicRoot = IntArray(16)
+    private val melodicScale = IntArray(16)
+    private val melodicOctave = IntArray(16) { 4 }
+    private val melodicPadNoteIndex = IntArray(8) { 24 }
+    private var melodicKeyboardMode = false
+    private var selectedNoteIndex = 0
+    private var selectedEditStep = 0
+    private lateinit var melodicSetupButton: Button
     private val padVolume = FloatArray(16) { 100f }
     private val padFilterCutoff = FloatArray(16) { 20000f }
     private val padFilterResonance = FloatArray(16) { 0.707f }
@@ -179,58 +203,615 @@ class MainActivity : Activity() {
         val pitch: FloatArray, val volume: FloatArray,
         val cutoff: FloatArray, val resonance: FloatArray, val trimStart: FloatArray,
         val trimLength: FloatArray, val steps: Array<Array<BooleanArray>>,
-        val effects: Array<IntArray>, val locks: Array<Array<Array<StepParameterLock>>>, val samples: Array<FloatArray>, val sampleRates: IntArray
+        val effects: Array<IntArray>, val locks: Array<Array<Array<StepParameterLock>>>, val samples: Array<FloatArray>, val sampleRates: IntArray,
+        val scaledMode: BooleanArray, val roots: IntArray, val scales: IntArray, val octaves: IntArray,
+        val melodicPadNotes: IntArray
     )
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private fun updatePerformanceDisplay() {
+        if (!::raceDisplay.isInitialized) return
+        raceDisplay.update(
+            selectedCarEra,
+            tempoBpm,
+            currentPattern + 1,
+            selectedPad + 1,
+            nativeGetOutputLevel().coerceIn(0f, 1f)
+        )
+    }
+
+    /**
+     * Compact GP instrument display. The car is deliberately stationary; only the
+     * RPM-style output meter responds to the actual post-limiter audio signal.
+     */
+    private inner class PerformanceDisplayView(
+        context: android.content.Context,
+        private val onCarTap: () -> Unit
+    ) : View(context) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var era = 0
+        private var bpm = 120
+        private var pattern = 1
+        private var gear = 1
+        private var level = 0f
+        private var smoothedLevel = 0f
+        private var lastFrame = 0L
+        private var spriteSheet: Bitmap? = null
+        private var carSprites: Array<Bitmap>? = null
+        private var previousLevel = 0f
+        private val bg = Color.rgb(4, 8, 10)
+        private val palettes = arrayOf(
+            intArrayOf(Color.rgb(35, 178, 166), Color.rgb(226, 174, 83), Color.rgb(226, 238, 235), Color.rgb(20, 39, 42)),
+            intArrayOf(Color.rgb(220, 65, 54), Color.rgb(240, 190, 91), Color.rgb(245, 242, 226), Color.rgb(42, 29, 27)),
+            intArrayOf(Color.rgb(218, 54, 45), Color.rgb(239, 190, 70), Color.rgb(239, 236, 218), Color.rgb(39, 32, 28)),
+            intArrayOf(Color.rgb(70, 133, 92), Color.rgb(207, 173, 104), Color.rgb(230, 220, 190), Color.rgb(30, 40, 32))
+        )
+
+        init {
+            isClickable = true
+            contentDescription = "Tap the car on the left to change Formula One car."
+            try {
+                val encoded = context.assets.open("gp24_cars.b64").bufferedReader().use { it.readText() }
+                val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                spriteSheet = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                val sheet = spriteSheet ?: throw IllegalStateException("Car sprite sheet could not be decoded")
+                require(sheet.width >= 640 && sheet.height >= 57) { "Car sprite sheet has unexpected dimensions" }
+                // Split the packed artwork into four independent bitmaps. Rendering now
+                // selects one complete car image, rather than drawing any legacy vector car.
+                // Corrected against the actual artwork: packed sheet positions are
+                // [Classic, Turbo, V10, Modern]. Keep UI order chronological.
+                val spriteSheetOrder = intArrayOf(3, 2, 1, 0)
+                carSprites = Array(4) { index ->
+                    val nativeSprite = Bitmap.createBitmap(sheet, spriteSheetOrder[index] * 160, 0, 160, 57)
+                    // Preserve the approved silhouettes while giving Android a larger,
+                    // filtered source bitmap for clean display on high-density screens.
+                    Bitmap.createScaledBitmap(nativeSprite, 640, 228, true).also {
+                        if (it !== nativeSprite) nativeSprite.recycle()
+                    }
+                }
+            } catch (_: Exception) {
+                spriteSheet = null
+                carSprites = null
+            }
+        }
+
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            if (event.x >= width * 0.505f) return false
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> return true
+                android.view.MotionEvent.ACTION_UP -> {
+                    onCarTap()
+                    performClick()
+                    return true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> return true
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+
+        fun update(carEra: Int, tempo: Int, selectedPattern: Int, selectedGear: Int, audioLevel: Float) {
+            era = carEra.coerceIn(0, 3)
+            bpm = tempo.coerceIn(40, 240)
+            pattern = selectedPattern.coerceIn(1, 16)
+            gear = selectedGear.coerceIn(1, 16)
+            level = audioLevel.coerceIn(0f, 1f)
+            invalidate()
+        }
+
+        private fun color(index: Int) = palettes[era][index]
+        private fun text(canvas: Canvas, value: String, x: Float, y: Float, size: Float,
+                         color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) {
+            p.reset()
+            p.isAntiAlias = true
+            p.color = color
+            p.textSize = size
+            p.typeface = if (bold) Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                else Typeface.create("monospace", Typeface.NORMAL)
+            p.textAlign = align
+            canvas.drawText(value, x, y, p)
+        }
+        private fun line(canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float,
+                         color: Int, width: Float = 1f) {
+            p.reset(); p.isAntiAlias = true; p.color = color; p.strokeWidth = width
+            p.style = Paint.Style.STROKE
+            canvas.drawLine(x1, y1, x2, y2, p)
+        }
+        private fun polygon(canvas: Canvas, points: FloatArray, fill: Int, stroke: Int? = null, width: Float = 1f) {
+            val path = android.graphics.Path()
+            path.moveTo(points[0], points[1])
+            var i = 2
+            while (i < points.size) { path.lineTo(points[i], points[i + 1]); i += 2 }
+            path.close()
+            p.reset(); p.isAntiAlias = true; p.color = fill; p.style = Paint.Style.FILL
+            canvas.drawPath(path, p)
+            if (stroke != null) {
+                p.color = stroke; p.style = Paint.Style.STROKE; p.strokeWidth = width
+                canvas.drawPath(path, p)
+            }
+        }
+        private fun circle(canvas: Canvas, x: Float, y: Float, r: Float, fill: Int, stroke: Int? = null) {
+            p.reset(); p.isAntiAlias = true; p.color = fill; p.style = Paint.Style.FILL
+            canvas.drawCircle(x, y, r, p)
+            if (stroke != null) { p.color = stroke; p.style = Paint.Style.STROKE; p.strokeWidth = 1f; canvas.drawCircle(x, y, r, p) }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val density = resources.displayMetrics.density
+            val w = width / density
+            val h = height / density
+            if (w <= 0f || h <= 0f) return
+            canvas.save()
+            canvas.scale(density, density)
+            val now = SystemClock.elapsedRealtime()
+            val dt = if (lastFrame == 0L) 0.05f else ((now - lastFrame) / 1000f).coerceIn(0f, 0.12f)
+            lastFrame = now
+            val smoothing = 1f - kotlin.math.exp(-dt * 13f)
+            smoothedLevel += (level - smoothedLevel) * smoothing
+
+            canvas.drawColor(bg)
+            val split = w * 0.505f
+            line(canvas, split, 5f, split, h - 5f, Color.rgb(100, 117, 118), 1f)
+            val accent = color(0)
+            val warm = color(1)
+            val ink = color(2)
+            val panel = color(3)
+
+            // One consistent era header and continuous accent rule.
+            val eraTitle = arrayOf("HYBRID / 2022–26", "V10 / 2000–05", "TURBO / 1980–89", "GRAND PRIX / 1958–63")[era]
+            val eraCode = arrayOf("ERS • MGU-K", "V10 • HIGH REV", "TURBO • BOOST", "MECHANICAL")[era]
+            text(canvas, eraTitle, 8f, 12f, 7f, ink, true)
+            line(canvas, 7f, 16f, split - 7f, 16f, warm, 1.15f)
+            // Hard clip the complete race scene to the left instrument bay.
+            val raceLeft = 7f
+            val raceRight = split - 7f
+            val raceTop = h * 0.20f
+            val raceBottom = h * 0.92f
+            canvas.save()
+            canvas.clipRect(raceLeft, raceTop, raceRight, raceBottom)
+            drawRaceBackdrop(canvas, raceLeft, raceTop, raceRight - raceLeft, raceBottom - raceTop, accent, warm)
+            drawSpriteCar(canvas, raceLeft, raceTop, raceRight - raceLeft, raceBottom - raceTop, warm)
+            canvas.restore()
+            // Draw the original-size era/engine label after the car scene so it
+            // remains legible without changing any instrument or scene geometry.
+            text(canvas, eraCode, 8f, 23f, 5f, accent, true)
+            text(canvas, arrayOf("MODERN  /  2022–26", "EARLY 2000s  /  V10", "1980s  /  TURBO", "CLASSIC  /  1958–63")[era],
+                split * 0.5f, h - 5f, 6f, ink, false, Paint.Align.CENTER)
+
+            // Fixed telemetry geometry; era variation is confined to the sound gauge.
+            // Keep the telemetry layout fixed across eras. Only the sound-activity
+            // instrument changes its period-specific face; the circuit map never moves
+            // or resizes when the selected car changes.
+            val rx = split + 7f
+            val rw = w - rx - 7f
+            text(canvas, arrayOf("ERS OUTPUT / SOUND ACTIVITY", "RPM / SOUND ACTIVITY", "BOOST / SOUND ACTIVITY", "RPM / SOUND ACTIVITY")[era], rx, 12f, 6f, ink, true)
+            line(canvas, rx, 16f, w - 7f, 16f, warm, 1.15f)
+            // Lower the complete right-side instrument group beneath its header rule.
+            // The gauge, circuit map and readouts move together; none are resized.
+            canvas.save()
+            canvas.translate(0f, 8f)
+            val gaugeCx = rx + rw * .24f
+            val gaugeCy = h * .405f
+            val gaugeRadius = minOf(rw * .205f, h * .205f)
+            drawEraGauge(canvas, era, gaugeCx, gaugeCy, gaugeRadius, smoothedLevel, accent, warm, ink)
+            val mapX = rx + rw * .73f
+            drawTrackMap(canvas, mapX, gaugeCy, rw * .49f, h * .35f, accent)
+            // SPEED is tempo in the GP display's MPH metaphor; GEAR is the selected
+            // sampler pad; POSITION is the current pattern out of sixteen.
+            val columnWidth = rw / 3f
+            val labelY = h * .735f
+            val valueY = h * .835f
+            val centers = floatArrayOf(
+                rx + columnWidth * .5f,
+                rx + columnWidth * 1.5f,
+                rx + columnWidth * 2.5f
+            )
+            val labels = arrayOf("SPEED", "GEAR:", "POSITION")
+            val values = arrayOf(
+                "$bpm MPH",
+                gear.toString(),
+                pattern.toString().padStart(2, '0') + "/16"
+            )
+            for (i in 0..2) {
+                text(canvas, labels[i], centers[i], labelY, 6.2f, ink, true, Paint.Align.CENTER)
+                text(canvas, values[i], centers[i], valueY, 10f,
+                    if (i == 1) accent else warm, true, Paint.Align.CENTER)
+            }
+            canvas.restore()
+            canvas.restore()
+            if (isAttachedToWindow) postInvalidateOnAnimation()
+        }
+
+        private fun drawTrackMap(canvas: Canvas, cx: Float, cy: Float, ww: Float, hh: Float, accent: Int) {
+            val left = cx - ww * .5f
+            val top = cy - hh * .5f
+            val right = cx + ww * .5f
+            val bottom = cy + hh * .5f
+            p.reset(); p.isAntiAlias = true; p.color = Color.rgb(12, 17, 18); p.style = Paint.Style.FILL
+            canvas.drawRoundRect(RectF(left, top, right, bottom), 5f, 5f, p)
+            p.color = Color.argb(100, 170, 185, 180); p.style = Paint.Style.STROKE; p.strokeWidth = .7f
+            canvas.drawRoundRect(RectF(left, top, right, bottom), 5f, 5f, p)
+            // A deliberately designed GP-style circuit: main straight, hairpin,
+            // fast upper sweep, tight infield and a final chicane.
+            val track = android.graphics.Path().apply {
+                moveTo(left + ww*.12f, top + hh*.72f)
+                lineTo(left + ww*.12f, top + hh*.43f)
+                cubicTo(left + ww*.12f, top + hh*.20f, left + ww*.27f, top + hh*.12f, left + ww*.43f, top + hh*.20f)
+                cubicTo(left + ww*.56f, top + hh*.27f, left + ww*.61f, top + hh*.11f, left + ww*.76f, top + hh*.15f)
+                cubicTo(left + ww*.92f, top + hh*.19f, left + ww*.93f, top + hh*.39f, left + ww*.79f, top + hh*.43f)
+                cubicTo(left + ww*.68f, top + hh*.46f, left + ww*.68f, top + hh*.59f, left + ww*.83f, top + hh*.63f)
+                cubicTo(left + ww*.96f, top + hh*.68f, left + ww*.89f, top + hh*.86f, left + ww*.73f, top + hh*.83f)
+                lineTo(left + ww*.56f, top + hh*.76f)
+                cubicTo(left + ww*.43f, top + hh*.71f, left + ww*.40f, top + hh*.91f, left + ww*.25f, top + hh*.88f)
+                cubicTo(left + ww*.12f, top + hh*.86f, left + ww*.08f, top + hh*.79f, left + ww*.12f, top + hh*.72f)
+                close()
+            }
+            p.reset(); p.isAntiAlias = true; p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
+            p.color = Color.argb(75, 225, 230, 220); p.strokeWidth = maxOf(8f, hh*.17f)
+            canvas.drawPath(track, p)
+            p.color = Color.rgb(92, 103, 103); p.strokeWidth = maxOf(5f, hh*.115f)
+            canvas.drawPath(track, p)
+            p.color = accent; p.strokeWidth = 1.1f
+            canvas.drawPath(track, p)
+            // Start/finish stripe on the main straight.
+            val sx = left + ww*.12f
+            val sy = top + hh*.57f
+            line(canvas, sx - 3f, sy, sx + 3f, sy, Color.WHITE, 2f)
+            val measure = android.graphics.PathMeasure(track, true)
+            val pos = FloatArray(2); val tan = FloatArray(2)
+            val progress = ((SystemClock.elapsedRealtime() % 14000L) / 14000f)
+            measure.getPosTan(measure.length * progress, pos, tan)
+            circle(canvas, pos[0], pos[1], maxOf(2.8f, hh*.045f), color(1), Color.WHITE)
+            text(canvas, "GP CIRCUIT", cx, bottom - 3f, 4.7f, color(2), true, Paint.Align.CENTER)
+        }
+
+        private fun drawEraGauge(canvas: Canvas, era: Int, cx: Float, cy: Float, radius: Float,
+                                 amount: Float, accent: Int, warm: Int, ink: Int) {
+            if (radius < 10f) return
+            val v = amount.coerceIn(0f, 1f)
+            when (era) {
+                0 -> {
+                    // 2022–26 hybrid: segmented ERS energy/output instrument.
+                    val segments = 24
+                    val start = 135f
+                    val sweep = 270f
+                    for (i in 0 until segments) {
+                        val a = Math.toRadians((start + sweep * i / segments).toDouble())
+                        val inner = radius * .83f
+                        val outer = radius * 1.08f
+                        val active = i < (v * segments).toInt()
+                        val segmentColor = if (!active) Color.argb(48, 175, 195, 190)
+                            else if (i >= 19) warm else accent
+                        p.reset(); p.isAntiAlias = true; p.color = segmentColor
+                        p.strokeWidth = maxOf(1.5f, radius * .075f); p.strokeCap = Paint.Cap.SQUARE
+                        canvas.drawLine(cx + kotlin.math.cos(a).toFloat()*inner, cy + kotlin.math.sin(a).toFloat()*inner,
+                            cx + kotlin.math.cos(a).toFloat()*outer, cy + kotlin.math.sin(a).toFloat()*outer, p)
+                    }
+                    text(canvas, "ERS", cx, cy - radius*.04f, maxOf(6f, radius*.24f), ink, true, Paint.Align.CENTER)
+                    text(canvas, "ACTIVITY", cx, cy + radius*.28f, 4.8f, warm, true, Paint.Align.CENTER)
+                }
+                1 -> {
+                    // Early-2000s V10: high-rev analogue tachometer, 0–12,000 rpm.
+                    val start = 135f; val sweep = 270f
+                    p.reset(); p.isAntiAlias = true; p.color = Color.argb(65, 185,195,190)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = maxOf(2f, radius*.11f)
+                    canvas.drawArc(cx-radius,cy-radius,cx+radius,cy+radius,start,sweep,false,p)
+                    p.color = accent; p.strokeWidth = maxOf(2f,radius*.105f); p.strokeCap = Paint.Cap.BUTT
+                    canvas.drawArc(cx-radius,cy-radius,cx+radius,cy+radius,start,sweep*v,false,p)
+                    for(i in 0..12) {
+                        val a=Math.toRadians((start+sweep*i/12f).toDouble())
+                        val r1=radius*.91f; val r2=radius*(if(i%2==0) 1.19f else 1.10f)
+                        line(canvas,cx+kotlin.math.cos(a).toFloat()*r1,cy+kotlin.math.sin(a).toFloat()*r1,
+                            cx+kotlin.math.cos(a).toFloat()*r2,cy+kotlin.math.sin(a).toFloat()*r2,
+                            if(i>=10) warm else ink,if(i%2==0) 1.15f else .65f)
+                        if(i%2==0) text(canvas,(i).toString(),cx+kotlin.math.cos(a).toFloat()*radius*1.34f,
+                            cy+kotlin.math.sin(a).toFloat()*radius*1.34f+2f,5f,ink,true,Paint.Align.CENTER)
+                    }
+                    text(canvas,"RPM",cx,cy+radius*.10f,maxOf(7f,radius*.28f),ink,true,Paint.Align.CENTER)
+                    text(canvas,"ACTIVITY",cx,cy+radius*.38f,4.8f,warm,true,Paint.Align.CENTER)
+                }
+                2 -> {
+                    // 1980s turbo: dedicated positive-pressure boost gauge, 0–3.5 bar.
+                    val start=135f; val sweep=270f
+                    p.reset(); p.isAntiAlias=true; p.color=Color.rgb(48,42,35); p.style=Paint.Style.FILL
+                    canvas.drawCircle(cx,cy,radius*.94f,p)
+                    p.color=warm; p.style=Paint.Style.STROKE; p.strokeWidth=1.1f
+                    canvas.drawCircle(cx,cy,radius*.94f,p)
+                    for(i in 0..7) {
+                        val a=Math.toRadians((start+sweep*i/7f).toDouble())
+                        val r1=radius*.65f; val r2=radius*.84f
+                        line(canvas,cx+kotlin.math.cos(a).toFloat()*r1,cy+kotlin.math.sin(a).toFloat()*r1,
+                            cx+kotlin.math.cos(a).toFloat()*r2,cy+kotlin.math.sin(a).toFloat()*r2,
+                            if(i>=6) Color.rgb(225,75,48) else warm,if(i%2==0) 1.1f else .7f)
+                        text(canvas,String.format(Locale.US,"%.1f",i*.5f),
+                            cx+kotlin.math.cos(a).toFloat()*radius*1.10f,
+                            cy+kotlin.math.sin(a).toFloat()*radius*1.10f+2f,4.8f,ink,true,Paint.Align.CENTER)
+                    }
+                    val needle=Math.toRadians(start+sweep*v.toDouble())
+                    line(canvas,cx,cy,cx+kotlin.math.cos(needle).toFloat()*radius*.72f,
+                        cy+kotlin.math.sin(needle).toFloat()*radius*.72f,Color.rgb(230,75,48),1.7f)
+                    circle(canvas,cx,cy,maxOf(2f,radius*.07f),warm,ink)
+                    text(canvas,"BOOST",cx,cy+radius*.38f,maxOf(7f,radius*.27f),ink,true,Paint.Align.CENTER)
+                    text(canvas,"ACTIVITY",cx,cy+radius*.60f,4.8f,warm,true,Paint.Align.CENTER)
+                }
+                else -> {
+                    // 1958–63: ivory mechanical tachometer with hairline pointer.
+                    val start=140f; val sweep=260f
+                    p.reset(); p.isAntiAlias=true; p.color=Color.rgb(205,190,150); p.style=Paint.Style.FILL
+                    canvas.drawCircle(cx,cy,radius*.96f,p)
+                    p.color=Color.rgb(78,65,45); p.style=Paint.Style.STROKE; p.strokeWidth=1f
+                    canvas.drawCircle(cx,cy,radius*.96f,p)
+                    for(i in 0..10) {
+                        val a=Math.toRadians((start+sweep*i/10f).toDouble())
+                        val major=i%2==0
+                        val r1=radius*(if(major) .70f else .78f)
+                        val r2=radius*.88f
+                        line(canvas,cx+kotlin.math.cos(a).toFloat()*r1,cy+kotlin.math.sin(a).toFloat()*r1,
+                            cx+kotlin.math.cos(a).toFloat()*r2,cy+kotlin.math.sin(a).toFloat()*r2,
+                            Color.rgb(62,52,38),if(major) 1f else .55f)
+                        if(major) text(canvas,(i*1000).toString(),cx+kotlin.math.cos(a).toFloat()*radius*1.12f,
+                            cy+kotlin.math.sin(a).toFloat()*radius*1.12f+2f,4.5f,Color.rgb(62,52,38),true,Paint.Align.CENTER)
+                    }
+                    val needle=Math.toRadians(start+sweep*v.toDouble())
+                    line(canvas,cx,cy,cx+kotlin.math.cos(needle).toFloat()*radius*.73f,
+                        cy+kotlin.math.sin(needle).toFloat()*radius*.73f,Color.rgb(150,45,35),1.25f)
+                    circle(canvas,cx,cy,maxOf(2f,radius*.055f),Color.rgb(70,58,40))
+                    text(canvas,"RPM",cx,cy+radius*.36f,maxOf(7f,radius*.25f),Color.rgb(62,52,38),true,Paint.Align.CENTER)
+                    text(canvas,"ACTIVITY",cx,cy+radius*.57f,4.8f,Color.rgb(95,65,42),true,Paint.Align.CENTER)
+                }
+            }
+        }
+
+        private fun drawRaceBackdrop(canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
+                                      accent: Int, warm: Int) {
+            // Side-on horizontal circuit; both cars occupy the same racing plane.
+            val trackTop = top + height * .43f
+            val trackBottom = top + height * .91f
+            polygon(canvas, floatArrayOf(left,top,left+width,top,left+width,trackTop,left,trackTop), Color.rgb(31,39,40))
+            polygon(canvas, floatArrayOf(left,top+height*.25f,left+width,top+height*.25f,left+width,trackTop,left,trackTop), Color.rgb(22,34,29))
+            line(canvas,left+width*.03f,top+height*.22f,left+width*.97f,top+height*.22f,Color.rgb(190,190,174),1.2f)
+            for(i in 0..12){ val x=left+width*(.04f+i*.076f); line(canvas,x,top+height*.23f,x,trackTop-2f,Color.argb(100,195,198,185),.65f) }
+            for(row in 0..2) line(canvas,left+width*.03f,top+height*(.29f+row*.035f),left+width*.97f,top+height*(.29f+row*.035f),if(row==1)accent else Color.argb(85,220,210,190),.7f)
+            polygon(canvas,floatArrayOf(left,trackTop,left+width,trackTop,left+width,trackBottom,left,trackBottom),Color.rgb(48,52,53))
+            line(canvas,left,trackTop,left+width,trackTop,Color.WHITE,1f)
+            line(canvas,left,trackBottom,left+width,trackBottom,Color.WHITE,1f)
+            for(i in 0..17){ val x=left+width*i/18f; line(canvas,x,trackTop-2f,x+width*.025f,trackTop-2f,if(i%2==0)warm else Color.WHITE,2f); line(canvas,x,trackBottom+2f,x+width*.025f,trackBottom+2f,if(i%2==0)warm else Color.WHITE,2f) }
+            line(canvas,left+width*.04f,top+height*.67f,left+width*.96f,top+height*.67f,Color.argb(80,225,225,210),.7f)
+            for(i in 0..8){ val x=left+width*(.06f+i*.11f); line(canvas,x,trackTop+height*.17f,x+width*.035f,trackTop+height*.17f,Color.argb(130,225,225,210),.8f) }
+            polygon(canvas,floatArrayOf(left+width*.05f,top+height*.34f,left+width*.31f,top+height*.34f,left+width*.31f,top+height*.40f,left+width*.05f,top+height*.40f),Color.rgb(15,20,21),accent,.8f)
+            text(canvas,"GP 24",left+width*.18f,top+height*.385f,4.5f,Color.WHITE,true,Paint.Align.CENTER)
+        }
+
+        private fun drawSpriteCar(canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
+                                  wheelAccent: Int) {
+            val sprites = carSprites
+            val t = SystemClock.elapsedRealtime() / 1000f
+            if (sprites == null || sprites.size != 4) {
+                text(canvas, "CAR SPRITES NOT LOADED", left + width*.5f, top + height*.6f, 8f, wheelAccent, true, Paint.Align.CENTER)
+                return
+            }
+            // Restore Build #202's original relative car placement and movement.
+            val car = sprites[era]
+            val carW = minOf(width * .68f, height * 2.65f)
+            val carH = carW * car.height / car.width
+            val laneY = top + height * .69f
+            val drivePhase = (sin(t * .82f) * .5f + .5f)
+            val throttle = (0.28f + drivePhase * .72f)
+            val braking = (sin(t * .82f + 2.1f) * .5f + .5f)
+            val cornering = sin(t * .43f)
+            val x = left + width * (.055f + .19f * drivePhase)
+            val suspension = sin(t * 5.4f) * (0.45f + smoothedLevel * 1.15f)
+            val pitch = (throttle - braking) * 1.5f
+            val y = laneY - carH * .55f - suspension - smoothedLevel * 1.2f
+
+            for (i in 0..4) {
+                val travel = ((t * (24f + throttle * 42f) + i * width * .23f) % (width * 1.15f))
+                val sx = left + travel - width * .10f
+                val sy = laneY - carH * (.18f + i * .115f)
+                line(canvas, sx, sy, sx - width * (.045f + throttle * .035f), sy,
+                    Color.argb((35 + throttle * 55f).toInt(), Color.red(wheelAccent), Color.green(wheelAccent), Color.blue(wheelAccent)), .7f)
+            }
+
+            // Keep the rival's original vertical offset relative to the lead car.
+            val rivalW = carW * .94f
+            val rivalH = rivalW * car.height / car.width
+            val offset = sin(t * .72f + 1.2f) * width * .055f
+            val preferredMinX = left + width*.30f
+            val preferredMaxX = left + width*.92f - rivalW
+            val rivalMinX = minOf(preferredMinX, left + width - rivalW)
+            val rivalMaxX = maxOf(rivalMinX, preferredMaxX)
+            val rivalX = (x + carW*.58f + offset).coerceIn(rivalMinX, rivalMaxX)
+            val rivalY = laneY - rivalH*.98f + sin(t * 4.6f + 1f) * .45f
+
+            // Draw both cars without artificial drop shadows.
+            p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=245
+            canvas.drawBitmap(car,null,RectF(rivalX,rivalY,rivalX+rivalW,rivalY+rivalH),p)
+
+            // Preserve the original animation pivot and chassis motion.
+            canvas.save()
+            canvas.rotate(pitch + cornering * 1.35f,x+carW*.5f,y+carH*.72f)
+            p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=255
+            canvas.drawBitmap(car,null,RectF(x,y,x+carW,y+carH),p)
+            canvas.restore()
+            previousLevel = smoothedLevel
+        }
+
+        }
+
+            // Instrument-face palette: charcoal panels, warm silkscreen, restrained amber and teal.
+    private val deckBackground = Color.rgb(13, 17, 19)
+    private val panelBackground = Color.rgb(24, 31, 34)
+    private val buttonBackground = Color.rgb(34, 43, 46)
+    private val instrumentEdge = Color.WHITE
+    private val instrumentInk = Color.WHITE
+    private val instrumentMuted = Color.rgb(190, 196, 198)
+    private val instrumentAmber = Color.rgb(222, 169, 83)
+    private val instrumentTeal = Color.rgb(91, 151, 143)
+
+    private fun instrumentSurface(fill: Int, stroke: Int = instrumentEdge): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(fill)
+            setStroke(dp(1), stroke)
+            cornerRadius = dp(4).toFloat()
+        }
+
+    private fun setInstrumentButton(button: Button, active: Boolean = false, activeColor: Int = instrumentAmber) {
+        button.background = instrumentSurface(if (active) activeColor else buttonBackground,
+            if (active) activeColor else instrumentEdge)
+        button.setTextColor(if (active) deckBackground else instrumentInk)
+        button.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        button.letterSpacing = 0.055f
+    }
+
+    private fun styleInstrumentTree(view: View) {
+        if (view is Button) setInstrumentButton(view)
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) styleInstrumentTree(view.getChildAt(i))
+        }
+    }
+
+    // Compact checkered-flag mark used where redundant status/section labels were removed.
+    private fun checkeredFlagRule(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(2), 0, dp(2), 0)
+            addView(View(this@MainActivity).apply { setBackgroundColor(Color.WHITE) },
+                LinearLayout.LayoutParams(0, dp(1), 1f))
+            val flag = GridLayout(this@MainActivity).apply {
+                columnCount = 8
+                rowCount = 2
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+            }
+            for (row in 0 until 2) for (column in 0 until 8) {
+                flag.addView(View(this@MainActivity).apply {
+                    setBackgroundColor(if ((row + column) % 2 == 0) Color.WHITE else Color.rgb(23, 23, 23))
+                }, GridLayout.LayoutParams().apply {
+                    width = dp(5); height = dp(5)
+                    setMargins(0, 0, 0, 0)
+                })
+            }
+            addView(flag, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(18)))
+            addView(View(this@MainActivity).apply { setBackgroundColor(Color.WHITE) },
+                LinearLayout.LayoutParams(0, dp(1), 1f))
+        }
+    }
+
+    // Centered silkscreen legends between continuous white instrument rules.
+    private fun cockpitRule(label: String, code: String = ""): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(2), 0, dp(2), 0)
+            addView(View(this@MainActivity).apply { setBackgroundColor(Color.WHITE) },
+                LinearLayout.LayoutParams(0, dp(1), 1f))
+            addView(TextView(this@MainActivity).apply {
+                text = label
+                textSize = 9f
+                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                letterSpacing = 0.13f
+                gravity = Gravity.CENTER
+                setPadding(dp(9), 0, dp(9), 0)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(20)))
+            addView(View(this@MainActivity).apply { setBackgroundColor(Color.WHITE) },
+                LinearLayout.LayoutParams(0, dp(1), 1f))
+        }
+    }
+
+    private fun cockpitReadout(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 9f
+        typeface = Typeface.MONOSPACE
+        setTextColor(instrumentInk)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(6), 0, dp(6), 0)
+        background = instrumentSurface(Color.rgb(15, 21, 23), Color.rgb(54, 68, 70))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        selectedCarEra = getSharedPreferences("pd24_settings", MODE_PRIVATE).getInt("car_era", 0).coerceIn(0, 3)
         nativeSetLiveRecording(false, quantizeSteps)
         nativeSetSwing(swingPercent)
         nativeSetPatternChain(patternChain)
-        window.statusBarColor = Color.rgb(18, 18, 18)
-        window.navigationBarColor = Color.rgb(18, 18, 18)
-        window.decorView.setBackgroundColor(Color.rgb(18, 18, 18))
+        window.statusBarColor = deckBackground
+        window.navigationBarColor = deckBackground
+        window.decorView.setBackgroundColor(deckBackground)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            setBackgroundColor(deckBackground)
         }
-        root.addView(TextView(this).apply {
-            text = "PD-24 GP"; textSize = 20f; setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); letterSpacing = 0.12f
-        })
-        val subtitleRow = LinearLayout(this).apply {
+        val topActions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        subtitleRow.addView(TextView(this).apply {
-            text = "PORTABLE DEVICE  /  GRAND PRIX"; textSize = 10f
-            setTextColor(Color.LTGRAY); letterSpacing = 0.16f
-        }, LinearLayout.LayoutParams(0, dp(30), 1f))
-        subtitleRow.addView(Button(this).apply {
-            text = "PROJECTS"; textSize = 9f; isAllCaps = false
-            minHeight = 0; minimumHeight = 0; setPadding(dp(2), 0, dp(2), 0)
+        topActions.addView(TextView(this).apply {
+            val brand = android.text.SpannableString("PD-24 GP")
+            brand.setSpan(android.text.style.ForegroundColorSpan(Color.rgb(233, 223, 200)), 0, 5, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            brand.setSpan(android.text.style.ForegroundColorSpan(Color.rgb(232, 117, 39)), 6, 8, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text = brand
+            textSize = 21f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC)
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            letterSpacing = -0.015f
+            includeFontPadding = true
+            setPadding(0, 0, dp(8), 0)
+            contentDescription = "PD-24 GP portable sampling system"
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        topActions.addView(TextView(this).apply {
+            text = "PROJECTS"; textSize = 9f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            setTextColor(instrumentInk)
+            letterSpacing = 0.045f
+            includeFontPadding = true
+            maxLines = 1; isSingleLine = true
+            gravity = Gravity.CENTER
+            background = instrumentSurface(buttonBackground, instrumentEdge)
+            isClickable = true; isFocusable = true
             setOnClickListener { showProjectMenu() }
-        }, LinearLayout.LayoutParams(dp(76), dp(28)))
-        subtitleRow.addView(Button(this).apply {
-            text = "SETTINGS"; textSize = 9f; isAllCaps = false
-            minHeight = 0; minimumHeight = 0; setPadding(dp(3), 0, dp(3), 0)
+        }, LinearLayout.LayoutParams(dp(88), dp(40)))
+        topActions.addView(TextView(this).apply {
+            text = "SETTINGS"; textSize = 9f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            setTextColor(instrumentInk)
+            letterSpacing = 0.045f
+            includeFontPadding = true
+            maxLines = 1; isSingleLine = true
+            gravity = Gravity.CENTER
+            background = instrumentSurface(buttonBackground, instrumentEdge)
+            isClickable = true; isFocusable = true
             setOnClickListener { showPlaybackSettings() }
-        }, LinearLayout.LayoutParams(dp(76), dp(28)))
-        root.addView(subtitleRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)).apply { bottomMargin = dp(4) })
-        root.addView(TextView(this).apply {
-            text = "SAMPLE DECK"; gravity = Gravity.CENTER; textSize = 14f
-            typeface = Typeface.MONOSPACE; setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(35, 35, 35))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
-                .apply { bottomMargin = dp(8) }
+        }, LinearLayout.LayoutParams(dp(88), dp(40)))
+        root.addView(topActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        root.addView(cockpitRule("PERFORMANCE DISPLAY"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
+        raceDisplay = PerformanceDisplayView(this) {
+            selectedCarEra = (selectedCarEra + 1) % 4
+            getSharedPreferences("pd24_settings", MODE_PRIVATE).edit().putInt("car_era", selectedCarEra).apply()
+            updatePerformanceDisplay()
+        }
+        root.addView(raceDisplay, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            bottomMargin = dp(3)
         })
+        root.addView(checkeredFlagRule(),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22)))
 
         val functionControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = instrumentSurface(panelBackground)
         }
         soundControlButton = Button(this).apply {
             text = "SOUND"; textSize = 11f; isAllCaps = false
@@ -296,9 +877,16 @@ class MainActivity : Activity() {
             }
         }
         functionControls.addView(fxControlButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply { leftMargin = dp(2) })
-        root.addView(functionControls)
+        // These controls are placed in the dedicated side bank beside the 4×4 matrix.
 
-        val sequencerControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        root.addView(cockpitRule("PATTERN / TRANSPORT", "02"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
+        val sequencerControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(2), dp(3), dp(2))
+            background = instrumentSurface(panelBackground)
+        }
         fun sequencerButton(label: String, action: () -> Unit): Button = Button(this).apply {
             text = label; textSize = 10f; isAllCaps = false; minHeight = 0; minimumHeight = 0; minWidth = 0
             setPadding(dp(2), dp(2), dp(2), dp(2)); setOnClickListener { action() }
@@ -338,9 +926,14 @@ class MainActivity : Activity() {
         sequencerControls.addView(writeControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         sequencerControls.addView(copyControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         sequencerControls.addView(playControlButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(2) })
-        root.addView(sequencerControls)
+        // Pattern and transport controls join the side bank rather than consuming another row.
 
-        val sequencerInfo = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val sequencerInfo = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(4), 0)
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
+        }
         patternReadout = TextView(this).apply {
             text = "PATTERN 01 / 16"; textSize = 10f; typeface = Typeface.MONOSPACE
             setTextColor(Color.WHITE); gravity = Gravity.CENTER_VERTICAL
@@ -348,6 +941,7 @@ class MainActivity : Activity() {
         stepReadout = TextView(this).apply {
             text = "STEP -- / 16"; textSize = 10f; typeface = Typeface.MONOSPACE
             setTextColor(Color.LTGRAY); gravity = Gravity.CENTER
+            setOnClickListener { if (sequencerEditMode && !sequencerPlaying && selectedPad < 8 && melodicScaledMode[selectedPad]) showMelodicStepPicker() }
         }
         tempoReadout = TextView(this).apply {
             text = "120 BPM"; textSize = 10f; typeface = Typeface.MONOSPACE
@@ -360,21 +954,36 @@ class MainActivity : Activity() {
         sequencerInfo.addView(tempoReadout, LinearLayout.LayoutParams(0, dp(32), 1f))
         sequencerInfo.addView(tapTempoButton, LinearLayout.LayoutParams(dp(42), dp(30)))
         sequencerInfo.addView(sequencerButton("SEQ") { showSequencerSetup() }, LinearLayout.LayoutParams(dp(48), dp(30)))
-        root.addView(sequencerInfo)
-
-        val padGrid = GridLayout(this).apply { columnCount = 4; rowCount = 4; useDefaultMargins = false }
+        root.addView(sequencerInfo, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(27)).apply {
+            topMargin = dp(2); bottomMargin = dp(2)
+        })
+        root.addView(cockpitRule("SOUND MATRIX  /  8 MELODIC + 8 DRUM", "03"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
+        val padGrid = GridLayout(this).apply {
+            columnCount = 4
+            rowCount = 4
+            useDefaultMargins = false
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
+        }
         for (index in 0 until 16) {
             val pad = Button(this).apply {
-                textSize = 17f; setTextColor(Color.WHITE)
+                textSize = 15f; setTextColor(Color.WHITE)
                 setBackgroundColor(Color.rgb(48, 48, 48)); isAllCaps = false
                 minHeight = 0; minimumHeight = 0
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, 0)
                 layoutParams = GridLayout.LayoutParams().apply {
-                    width = 0; height = dp(76)
+                    width = 0; height = dp(64)
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                     rowSpec = GridLayout.spec(GridLayout.UNDEFINED)
-                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                    setMargins(dp(2), dp(2), dp(2), dp(2))
                 }
-                text = (index + 1).toString().padStart(2, '0') + if (index < 8) " M" else " D"
+                text = if (index < 8) (index + 1).toString().padStart(2, '0') + "  " + assignedMelodicLabel(index) else (index + 1).toString().padStart(2, '0') + "\nDRM"
+                typeface = Typeface.create("monospace", Typeface.BOLD)
+                letterSpacing = 0.015f
+                setLineSpacing(0f, 0.94f)
                 setOnClickListener {
                     when (armedControl) {
                         "FX" -> {
@@ -443,11 +1052,41 @@ class MainActivity : Activity() {
                                     sliceMode = false
                                     sampleStatus.text = "DRUM SAMPLE IS EMPTY"
                                 }
+                            } else if (selectedPad < 8 && melodicScaledMode[selectedPad] && melodicKeyboardMode && armedControl == null && !sliceMode) {
+                                val pitch = scaledPitchForNote(selectedPad, index)
+                                selectedNoteIndex = index
+                                if (sequencerEditMode && sequencerPlaying) {
+                                    if (loadedPads[selectedPad]) {
+                                        nativeTriggerPadWithPitch(selectedPad, pitch)
+                                        nativeRecordLivePad(selectedPad, pitch)
+                                        scheduleProjectAutosave()
+                                        padStatus.text = "LIVE NOTE • " + noteLabel(selectedPad, index)
+                                        sampleStatus.text = "OVERDUB • NOTE RECORDED ON QUANTISE GRID"
+                                    }
+                                } else if (sequencerEditMode) {
+                                    if (loadedPads[selectedPad]) {
+                                        val step = selectedEditStep.coerceIn(0, 15)
+                                        patternSteps[currentPattern][selectedPad][step] = true
+                                        nativeSetStep(currentPattern, selectedPad, step, true)
+                                        val old = stepParameterLocks[currentPattern][selectedPad][step]
+                                        val saved = old.copy(mask = old.mask or 1, pitch = pitch)
+                                        stepParameterLocks[currentPattern][selectedPad][step] = saved
+                                        nativeTriggerPadWithPitch(selectedPad, pitch)
+                                        nativeSetStepParameterLock(currentPattern, selectedPad, step, saved.mask, saved.pitch, saved.volume,
+                                            saved.cutoff, saved.resonance, saved.trimStart, saved.trimLength)
+                                        sampleStatus.text = "STEP " + (step + 1) + " • " + noteLabel(selectedPad, index) + " ASSIGNED"
+                                        scheduleProjectAutosave()
+                                    } else sampleStatus.text = "LOAD A MELODIC SAMPLE FIRST"
+                                } else if (loadedPads[selectedPad]) {
+                                    nativeTriggerPadWithPitch(selectedPad, pitch)
+                                    padStatus.text = "PLAYING " + noteLabel(selectedPad, index)
+                                    sampleStatus.text = "SCALED NOTE"
+                                } else sampleStatus.text = "LOAD A MELODIC SAMPLE FIRST"
                             } else if (sequencerEditMode && sequencerPlaying) {
                                 selectedPad = index
                                 if (loadedPads[index]) {
                                     nativeTriggerPad(index)
-                                    nativeRecordLivePad(index)
+                                    nativeRecordLivePad(index, padPitchSemitones[index])
                                     scheduleProjectAutosave()
                                     padStatus.text = "LIVE REC • PAD ${index + 1} • PATTERN ${currentPattern + 1}"
                                     sampleStatus.text = "OVERDUB • NOTE ADDED AT ${if (quantizeSteps == 1) "1/16" else if (quantizeSteps == 2) "1/8" else "1/4"} GRID"
@@ -459,7 +1098,17 @@ class MainActivity : Activity() {
                                 val enabled = !patternSteps[currentPattern][selectedPad][index]
                                 patternSteps[currentPattern][selectedPad][index] = enabled
                                 nativeSetStep(currentPattern, selectedPad, index, enabled)
-                                if (!enabled) {
+                                if (enabled && selectedPad < 8) {
+                                    // A melody track's assigned pad note must be captured when
+                                    // a step is entered from the ordinary 16-step grid too.
+                                    // Otherwise the step stores only a sample trigger and plays
+                                    // the untransposed source sample on pattern playback.
+                                    val oldLock = stepParameterLocks[currentPattern][selectedPad][index]
+                                    val saved = oldLock.copy(mask = oldLock.mask or 1, pitch = assignedMelodicPitch(selectedPad))
+                                    stepParameterLocks[currentPattern][selectedPad][index] = saved
+                                    nativeSetStepParameterLock(currentPattern, selectedPad, index, saved.mask, saved.pitch,
+                                        saved.volume, saved.cutoff, saved.resonance, saved.trimStart, saved.trimLength)
+                                } else if (!enabled) {
                                     stepParameterLocks[currentPattern][selectedPad][index] = StepParameterLock()
                                     nativeSetStepParameterLock(currentPattern, selectedPad, index, 0, 0f, 1f, 20000f, 0.707f, 0f, 1f)
                                 }
@@ -468,9 +1117,10 @@ class MainActivity : Activity() {
                                 sampleStatus.text = if (enabled) "STEP ${index + 1} ENABLED" else "STEP ${index + 1} CLEARED"
                             } else {
                                 selectedPad = index
-                                padStatus.text = "PLAYING PAD: ${index + 1}"
+                                padStatus.text = if (index < 8) "PLAYING PAD: ${index + 1} • ${assignedMelodicLabel(index)}" else "PLAYING PAD: ${index + 1}"
                                 if (loadedPads[index]) {
-                                    nativeTriggerPad(index); sampleStatus.text = "PLAYING PAD ${index + 1}"
+                                    if (index < 8) nativeTriggerPadWithPitch(index, assignedMelodicPitch(index)) else nativeTriggerPad(index)
+                                    sampleStatus.text = if (index < 8) "PLAYING " + assignedMelodicLabel(index) else "PLAYING PAD ${index + 1}"
                                 } else sampleStatus.text = "EMPTY PAD"
                             }
                         }
@@ -483,18 +1133,53 @@ class MainActivity : Activity() {
                     if (sequencerEditMode && !sequencerPlaying) {
                         showStepParameterLockEditor(index)
                         true
+                    } else if (index < 8 && !sliceMode && armedControl == null) {
+                        showMelodicPadNotePicker(index)
+                        true
                     } else false
                 }
             }
             padButtons[index] = pad
             padGrid.addView(pad)
         }
-        root.addView(padGrid)
+        val controlBank = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = instrumentSurface(panelBackground, Color.WHITE)
+        }
+        functionControls.removeAllViews()
+        sequencerControls.removeAllViews()
+        val bankButtons = listOf(
+            soundControlButton, recordControlButton, fxControlButton, sliceControlButton,
+            patternControlButton, writeControlButton, copyControlButton, playControlButton
+        )
+        bankButtons.forEachIndexed { index, control ->
+            control.textSize = 9f
+            controlBank.addView(control, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            ).apply {
+                if (index > 0) topMargin = dp(2)
+            })
+        }
+        val performanceDeck = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        performanceDeck.addView(padGrid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = dp(4)
+        })
+        performanceDeck.addView(controlBank, LinearLayout.LayoutParams(dp(76), dp(280)))
+        root.addView(performanceDeck, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(3) })
 
+        root.addView(cockpitRule("VOICE / TONE PARAMETERS", "04"),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(21)))
         val tonePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(6), dp(3), dp(6), dp(3))
-            setBackgroundColor(Color.rgb(29, 29, 29))
+            setPadding(dp(7), dp(3), dp(7), dp(3))
+            background = instrumentSurface(panelBackground)
         }
         val modeHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         toneModeButton = Button(this).apply {
@@ -524,6 +1209,23 @@ class MainActivity : Activity() {
         modeHeader.addView(trimModeButton, LinearLayout.LayoutParams(dp(52), dp(28)).apply { rightMargin = dp(5) })
         modeHeader.addView(toneTitle, LinearLayout.LayoutParams(0, dp(20), 1f))
         tonePanel.addView(modeHeader, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)))
+        melodicSetupButton = Button(this).apply {
+            text = "CHROMATIC  /  NOTE SETUP"
+            textSize = 9f; isAllCaps = false; minHeight = 0; minimumHeight = 0
+            setPadding(dp(4), 0, dp(4), 0)
+            setOnClickListener {
+                if (selectedPad < 8 && melodicScaledMode[selectedPad]) {
+                    melodicKeyboardMode = !melodicKeyboardMode
+                    refreshPadVisuals(); refreshToneControls()
+                } else if (selectedPad < 8) showMelodicSetupDialog()
+            }
+            setOnLongClickListener {
+                if (selectedPad < 8) { showMelodicSetupDialog(); true } else false
+            }
+        }
+        tonePanel.addView(melodicSetupButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)).apply { topMargin = dp(2); bottomMargin = dp(2) })
+        tonePanel.addView(View(this).apply { setBackgroundColor(instrumentEdge) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { bottomMargin = dp(2) })
 
         fun toneRow(label: String, slider: SeekBar, value: TextView): LinearLayout {
             return LinearLayout(this).apply {
@@ -613,19 +1315,31 @@ class MainActivity : Activity() {
         })
         tonePanel.addView(toneRow("A  PITCH", pitchSlider, pitchValue))
         tonePanel.addView(toneRow("B  VOLUME", volumeSlider, volumeValue))
-        root.addView(tonePanel)
+        root.addView(tonePanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(3)
+        })
 
         padStatus = TextView(this).apply {
-            text = "SELECTED PAD: 01"; textSize = 11f; setTextColor(Color.LTGRAY)
-            typeface = Typeface.MONOSPACE; setPadding(0, dp(2), 0, 0)
+            text = "SELECTED PAD: 01"
+            textSize = 9f
+            setTextColor(instrumentAmber)
+            typeface = Typeface.MONOSPACE
+            maxLines = 1
+            setPadding(dp(5), 0, dp(5), 0)
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
         }
-        root.addView(padStatus)
+        root.addView(padStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(17)))
         sampleStatus = TextView(this).apply {
-            text = "STARTER BANK: 8 MELODIC  /  8 DRUM"; textSize = 11f
-            setTextColor(Color.LTGRAY); typeface = Typeface.MONOSPACE
-            setPadding(0, dp(2), 0, dp(2))
+            text = "STARTER BANK: 8 MELODIC  /  8 DRUM"
+            textSize = 9f
+            setTextColor(instrumentMuted)
+            typeface = Typeface.MONOSPACE
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(5), 0, dp(5), 0)
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
         }
-        root.addView(sampleStatus)
+        root.addView(sampleStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(17)))
 
         micButton = recordControlButton
 
@@ -646,17 +1360,21 @@ class MainActivity : Activity() {
         importButton = compactButton("IMPORT AUDIO", ::chooseAudioFile)
         sampleManagerButton = compactButton("SAMPLES") { showSampleManager() }
         performanceRecordButton = compactButton("PERF REC") { togglePerformanceRecording() }
-        sampleActions.addView(importButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(2) })
+        sampleActions.addView(importButton, LinearLayout.LayoutParams(0, dp(30), 1f).apply { rightMargin = dp(2) })
         sampleActions.addView(sampleManagerButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
-        sampleActions.addView(performanceRecordButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(2) })
-        root.addView(sampleActions)
+        sampleActions.addView(performanceRecordButton, LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(2) })
+        root.addView(sampleActions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32)).apply { topMargin = dp(2) })
 
         audioStatus = TextView(this).apply {
-            text = "AUDIO: CHECKING…"; textSize = 10f; setTextColor(Color.LTGRAY)
-            typeface = Typeface.MONOSPACE; gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(2), 0, dp(2))
+            text = "AUDIO: CHECKING…"
+            textSize = 9f
+            setTextColor(instrumentTeal)
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), 0, dp(5), 0)
+            background = instrumentSurface(Color.rgb(17, 23, 25), instrumentEdge)
         }
-        root.addView(audioStatus)
+        root.addView(checkeredFlagRule(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(15)))
         val audioControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         startAudioButton = compactButton("START AUDIO") {
             audioDesired = true
@@ -672,8 +1390,9 @@ class MainActivity : Activity() {
         }
         audioControls.addView(startAudioButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(3) })
         audioControls.addView(stopAudioButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(3) })
-        root.addView(audioControls)
+        // Audio start/stop controls are intentionally omitted from the performance face.
         setContentView(root)
+        styleInstrumentTree(root)
 
         val restored = try {
             if (autosaveFile.exists()) {
@@ -688,9 +1407,12 @@ class MainActivity : Activity() {
         nativeSetRetriggerMode(getSharedPreferences("pd24_settings", MODE_PRIVATE).getBoolean("retrigger_mode", false))
         nativeSetTempo(tempoBpm)
         refreshToneControls()
+        refreshPadVisuals()
+        refreshControlState()
         val started = nativeStart()
         refreshAudioStatus(!started)
         updateSampleCount()
+        updatePerformanceDisplay()
         projectPersistenceReady = true
         if (!restored) scheduleProjectAutosave(500)
         uiHandler.post(stepIndicatorUpdater)
@@ -703,6 +1425,23 @@ class MainActivity : Activity() {
         uiHandler.postDelayed(projectAutosaveRunnable, delayMs)
     }
 
+    private fun syncPatternPitchLocksFromNative(pattern: Int) {
+        if (pattern !in 0..15) return
+        val values = nativeGetPatternPitchLocks(pattern)
+        if (values.size != 16 * 16 * 2) return
+        for (track in 0 until 16) for (step in 0 until 16) {
+            val index = (track * 16 + step) * 2
+            val mask = values[index].toInt()
+            if ((mask and 1) != 0) {
+                val old = stepParameterLocks[pattern][track][step]
+                val pitch = values[index + 1]
+                if ((old.mask and 1) == 0 || kotlin.math.abs(old.pitch - pitch) > 0.0001f) {
+                    stepParameterLocks[pattern][track][step] = old.copy(mask = old.mask or 1, pitch = pitch)
+                }
+            }
+        }
+    }
+
     private fun captureProjectSnapshot(name: String = currentProjectName): ProjectSnapshot {
         if (sequencerPlaying) currentPattern = nativeGetActivePattern().coerceIn(0, 15)
         val samples = Array(16) { pad -> nativeGetSample(pad) }
@@ -712,7 +1451,7 @@ class MainActivity : Activity() {
             "Project samples exceed the 40-second shared memory limit"
         }
         val effects = Array(16) { pattern -> IntArray(16) { step -> nativeGetStoredEffectEvent(pattern, step) } }
-        for (pattern in 0 until 16) syncPatternStepsFromNative(pattern)
+        for (pattern in 0 until 16) { syncPatternStepsFromNative(pattern); syncPatternPitchLocksFromNative(pattern) }
         val steps = Array(16) { pattern -> Array(16) { track -> patternSteps[pattern][track].clone() } }
         val locks = Array(16) { p -> Array(16) { t -> Array(16) { st -> stepParameterLocks[p][t][st].copy() } } }
         return ProjectSnapshot(
@@ -721,7 +1460,7 @@ class MainActivity : Activity() {
             quantizeSteps, swingPercent, patternChain.clone(),
             padPitchSemitones.clone(), padVolume.clone(), padFilterCutoff.clone(),
             padFilterResonance.clone(), padTrimStart.clone(), padTrimLength.clone(),
-            steps, effects, locks, samples, sampleRates
+            steps, effects, locks, samples, sampleRates, melodicScaledMode.clone(), melodicRoot.clone(), melodicScale.clone(), melodicOctave.clone(), melodicPadNoteIndex.clone()
         )
     }
 
@@ -749,6 +1488,11 @@ class MainActivity : Activity() {
             out.writeInt(snapshot.sampleRates[pad]); out.writeInt(data.size)
             for (sample in data) out.writeFloat(sample)
         }
+        for (pad in 0 until 8) {
+            out.writeBoolean(snapshot.scaledMode[pad])
+            out.writeInt(snapshot.roots[pad]); out.writeInt(snapshot.scales[pad]); out.writeInt(snapshot.octaves[pad])
+        }
+        for (pad in 0 until 8) out.writeInt(snapshot.melodicPadNotes[pad])
     }
 
     private fun writeProjectFile(file: File, snapshot: ProjectSnapshot) {
@@ -799,7 +1543,7 @@ class MainActivity : Activity() {
         val locks = Array(16) { Array(16) { Array(16) { StepParameterLock() } } }
         if (version >= 3) for (p in 0 until 16) for (track in 0 until 16) for (step in 0 until 16) {
             val mask = input.readInt().also { require(it in 0..63) }
-            val pitchValue = input.readFloat().also { require(it.isFinite() && it in -12f..12f) }
+            val pitchValue = input.readFloat().also { require(it.isFinite() && it in -72f..72f) }
             val volumeValue = input.readFloat().also { require(it.isFinite() && it in 0f..1f) }
             val cutoffValue = input.readFloat().also { require(it.isFinite() && it in 20f..20000f) }
             val resonanceValue = input.readFloat().also { require(it.isFinite() && it in 0.5f..10f) }
@@ -819,8 +1563,20 @@ class MainActivity : Activity() {
                 input.readFloat().also { value -> require(value.isFinite() && value in -1.01f..1.01f) }
             }
         }
+        val scaledMode = BooleanArray(16)
+        val roots = IntArray(16)
+        val scales = IntArray(16)
+        val octaves = IntArray(16) { 4 }
+        val melodicPadNotes = IntArray(8) { 24 }
+        if (version >= 5) for (pad in 0 until 8) {
+            scaledMode[pad] = input.readBoolean()
+            roots[pad] = input.readInt().also { require(it in 0..11) }
+            scales[pad] = input.readInt().also { require(it in 0..5) }
+            octaves[pad] = input.readInt().also { require(it in 2..6) }
+        }
+        if (version >= 6) for (pad in 0 until 8) melodicPadNotes[pad] = input.readInt().also { require(it in 0..48) }
         return ProjectSnapshot(name, tempo, selected, pattern, retrigger, quantize, swing, chain, pitch, volume, cutoff,
-            resonance, trimStart, trimLength, steps, effects, locks, samples, rates)
+            resonance, trimStart, trimLength, steps, effects, locks, samples, rates, scaledMode, roots, scales, octaves, melodicPadNotes)
     }
 
     private fun readProjectFile(file: File): ProjectSnapshot {
@@ -843,6 +1599,11 @@ class MainActivity : Activity() {
         currentProjectName = snapshot.name; sequencerPlaying = false; sequencerEditMode = false; armedControl = null
         quantizeSteps = snapshot.quantizeSteps; swingPercent = snapshot.swingPercent
         patternChain = snapshot.patternChain.clone()
+        snapshot.scaledMode.copyInto(melodicScaledMode)
+        snapshot.roots.copyInto(melodicRoot)
+        snapshot.scales.copyInto(melodicScale)
+        snapshot.octaves.copyInto(melodicOctave)
+        snapshot.melodicPadNotes.copyInto(melodicPadNoteIndex)
         nativeSetSwing(swingPercent); nativeSetPatternChain(patternChain); nativeSetLiveRecording(false, quantizeSteps)
         for (pad in 0 until 16) {
             padPitchSemitones[pad] = snapshot.pitch[pad]; padVolume[pad] = snapshot.volume[pad]
@@ -1033,8 +1794,25 @@ class MainActivity : Activity() {
         }
         val preferences = getSharedPreferences("pd24_settings", MODE_PRIVATE)
         val retrigger = preferences.getBoolean("retrigger_mode", false)
+        val playbackLabel = if (retrigger) "PLAYBACK MODE  •  RETRIGGER" else "PLAYBACK MODE  •  OVERLAP"
         AlertDialog.Builder(this)
             .setTitle("SETTINGS")
+            .setItems(arrayOf(playbackLabel, "USER MANUAL", "RESET TO DEFAULTS")) { _, which ->
+                when (which) {
+                    0 -> showPlaybackModePicker()
+                    1 -> showUserManual()
+                    2 -> confirmResetToDefaults()
+                }
+            }
+            .setNegativeButton("CLOSE", null)
+            .show()
+    }
+
+    private fun showPlaybackModePicker() {
+        val preferences = getSharedPreferences("pd24_settings", MODE_PRIVATE)
+        val retrigger = preferences.getBoolean("retrigger_mode", false)
+        AlertDialog.Builder(this)
+            .setTitle("PLAYBACK MODE")
             .setSingleChoiceItems(arrayOf("OVERLAP  •  Stack repeated hits", "RETRIGGER  •  Cut off and restart"), if (retrigger) 1 else 0) { dialog, which ->
                 val enabled = which == 1
                 preferences.edit().putBoolean("retrigger_mode", enabled).apply()
@@ -1043,9 +1821,95 @@ class MainActivity : Activity() {
                 scheduleProjectAutosave()
                 dialog.dismiss()
             }
-            .setNeutralButton("RESET TO DEFAULTS") { _, _ -> confirmResetToDefaults() }
             .setNegativeButton("CLOSE", null)
             .show()
+    }
+
+    private fun showUserManual() {
+        val dialog = android.app.Dialog(this)
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(10))
+            setBackgroundColor(deckBackground)
+        }
+        page.addView(TextView(this).apply {
+            text = "PD-24 GP"
+            textSize = 25f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC)
+            setTextColor(instrumentAmber)
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)))
+        page.addView(TextView(this).apply {
+            text = "PORTABLE SAMPLING SYSTEM  /  OPERATOR'S MANUAL"
+            textSize = 9f
+            typeface = Typeface.MONOSPACE
+            setTextColor(instrumentInk)
+            gravity = Gravity.CENTER
+            letterSpacing = 0.06f
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(24)))
+        page.addView(checkeredFlagRule(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
+
+        val scroll = android.widget.ScrollView(this).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(3), dp(4), dp(3), dp(12))
+        }
+        fun section(heading: String, body: String) {
+            content.addView(TextView(this).apply {
+                text = heading
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                setTextColor(instrumentAmber)
+                letterSpacing = 0.09f
+                setPadding(dp(2), dp(12), dp(2), dp(4))
+            })
+            content.addView(View(this).apply { setBackgroundColor(instrumentEdge) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+            content.addView(TextView(this).apply {
+                text = body
+                textSize = 12f
+                typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                setTextColor(instrumentInk)
+                setLineSpacing(dp(3).toFloat(), 1f)
+                setPadding(dp(3), dp(7), dp(3), dp(5))
+            })
+        }
+        section("01  /  QUICK START",
+            "PD-24 GP is a 16-pad sampler and pattern sequencer. Pads 01–08 are melodic; pads 09–16 are drum/percussion pads. Tap a pad to play its loaded sound. Select a pad before importing or recording audio so the sound goes to the intended location.\n\nThe app starts its audio engine automatically. Use START AUDIO if you stopped it manually. STOP AUDIO silences and stops the engine; it does not erase samples or projects.")
+        section("02  /  LOAD AND MANAGE SAMPLES",
+            "Select the destination pad, then tap IMPORT AUDIO and choose an audio file from Android's file picker. The imported audio is decoded and loaded into that pad. Loading a sample into an occupied pad replaces its current sound.\n\nTap SAMPLES to open the sample manager. It shows all 16 pads, their type, duration, and total sample-memory use. Select a pad there to inspect or manage it. The sample memory limit is 40 seconds in total across the bank.\n\nTo capture sound from the microphone, arm REC and tap the destination pad. Grant microphone permission when Android asks. A capture lasts two seconds; preview it, retry it, or choose USE SAMPLE. Replacing an occupied pad requires confirmation. Use SOUND to leave record selection and return to normal pad selection.")
+        section("03  /  PAD FUNCTIONS",
+            "SOUND: select a pad for editing without triggering it.\nREC: choose a pad to receive a two-second microphone sample.\nSLICE: select a loaded drum pad (09–16), then tap any of the 16 matrix pads to play one slice of that drum sample.\nFX: tap a numbered pad to select an effect. In WRITE mode, the selected effect is stored at the current step; when stopped, it is assigned to step 1. Effect 16 is the dry/no-effect selection.\n\nThe TONE, FILTER, and TRIM controls edit the selected sound. TONE adjusts pitch and volume. FILTER adjusts cutoff and resonance. TRIM adjusts the sample's start and playback length. Changes are saved with the current project.")
+        section("04  /  MELODIC PADS AND NOTES",
+            "Pads 01–08 are melodic. Tap one to play its assigned note. Long-press a melodic pad to assign its note. In chromatic mode, the picker offers chromatic notes.\n\nTap NOTE SETUP (or long-press it) to open melodic setup for the selected melodic pad. Enable SCALED NOTE MODE, then choose a root note, scale, and octave. In scaled mode, the top control switches between PAD NOTES and 16-KEY. PAD NOTES lets each of the eight melodic pads keep its own note assignment. 16-KEY exposes the full 16-note scale keyboard for playing or programming notes.\n\nMelodic settings and per-pad note assignments are stored in the project.")
+        section("05  /  BUILD A PATTERN",
+            "Choose PATTERN, then tap one of the 16 matrix pads to select pattern 01–16. Tap WRITE to enter pattern-edit mode. Select a sound and tap positions on the 16-step sequencer grid to turn that sound's steps on or off. Tap WRITE again to leave edit mode.\n\nTap PLAY to start or stop the sequencer. The pattern and step readouts show the current position. Tap the BPM readout to enter a tempo from 40–240 BPM, or tap TAP repeatedly to estimate tempo from your timing.\n\nCOPY lets you copy the current pattern to another pattern number. If the destination already contains data, confirm before it is overwritten.")
+        section("06  /  SEQUENCER SETUP AND STEP CONTROLS",
+            "Tap SEQ to open PATTERN CHAIN, RECORD QUANTISE, and SWING. A pattern chain accepts pattern numbers 1–16 separated by commas; it repeats until playback is stopped. Leave the chain empty to disable it. Record quantise can snap live recording to 1/16, 1/8, or 1/4-note intervals. Swing adjusts the rhythmic feel.\n\nWhile editing a pattern, select an enabled step to edit its parameter locks. Depending on the active TONE, FILTER, or TRIM page, store the selected sound's pitch/volume, cutoff/resonance, or start/length values for that step. Clear All Locks removes all parameter locks from that step.")
+        section("07  /  PROJECTS, EXPORTS, AND PERFORMANCE",
+            "Tap PROJECTS for SAVE PROJECT AS, LOAD PROJECT, EXPORT PROJECT, and IMPORT PROJECT. Saving stores samples, patterns, effects, sound controls, and melodic settings on this device. Export creates a .pd24 project backup that can be moved or shared; import loads a .pd24 project and replaces the current working session after confirmation. The app also autosaves the working session.\n\nTap PERF REC to record the app's stereo output. Tap STOP & SAVE when finished, then choose a destination for the MP3. The exported performance is stereo at 192 kbps.")
+        section("08  /  PLAYBACK MODE AND RESET",
+            "Open SETTINGS to choose playback mode. OVERLAP allows repeated hits to stack. RETRIGGER cuts off the previous hit and restarts the sound.\n\nRESET TO DEFAULTS restores the starter samples, default sound settings, 120 BPM, Overlap playback, and an empty sequencer. Named saved projects and exported backups are not deleted, but the current working session is replaced. Read the confirmation carefully before resetting.")
+        section("09  /  TROUBLESHOOTING",
+            "No sound: check that the selected pad contains a sample, then check AUDIO status. If the engine was stopped, tap START AUDIO. Confirm the device's media volume is up.\n\nMicrophone sampling unavailable: allow microphone permission for PD-24 GP in Android settings, then return to the app and try REC again.\n\nImport fails or a sample will not load: try a shorter audio file or free sample memory in SAMPLES. The combined sample bank limit is 40 seconds.\n\nA pattern does not play: confirm that steps are enabled in WRITE mode, the correct pattern is selected, and PLAY is active.\n\nBefore experimenting with RESET TO DEFAULTS, save or export any work you want to keep.")
+        scroll.addView(content)
+        page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        page.addView(checkeredFlagRule(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(18)))
+        val close = Button(this).apply {
+            text = "CLOSE MANUAL"
+            isAllCaps = false
+            setTextColor(instrumentInk)
+            background = instrumentSurface(buttonBackground, instrumentEdge)
+            setOnClickListener { dialog.dismiss() }
+        }
+        page.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
+        dialog.setContentView(page)
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     }
 
     private fun confirmResetToDefaults() {
@@ -1118,7 +1982,7 @@ class MainActivity : Activity() {
 
         patternReadout.text = "PATTERN 01 / 16"
         tempoReadout.text = "120 BPM"
-        stepReadout.text = "STEP -- / 16"
+        stepReadout.text = if (sequencerEditMode && selectedPad < 8 && melodicScaledMode[selectedPad]) "EDIT " + String.format(Locale.US, "%02d", selectedEditStep + 1) + " / 16" else "STEP -- / 16"
         padStatus.text = "SELECTED PAD: 01"
         sampleStatus.text = "DEFAULTS RESTORED • STARTER BANK LOADED"
         refreshToneControls()
@@ -1156,14 +2020,15 @@ class MainActivity : Activity() {
                     currentPattern = activePattern
                     patternReadout.text = "PATTERN ${String.format("%02d", currentPattern + 1)} / 16"
                 }
-                if (sequencerEditMode) syncPatternStepsFromNative(currentPattern)
+                if (sequencerEditMode) { syncPatternStepsFromNative(currentPattern); syncPatternPitchLocksFromNative(currentPattern) }
                 val step = nativeGetCurrentStep()
-                stepReadout.text = "STEP ${String.format("%02d", step + 1)} / 16"
+                stepReadout.text = if (sequencerEditMode && selectedPad < 8 && melodicScaledMode[selectedPad]) "PLAY " + String.format(Locale.US, "%02d", step + 1) + " / 16" else "STEP " + String.format(Locale.US, "%02d", step + 1) + " / 16"
                 refreshPadVisuals()
             } else {
                 if (sequencerEditMode) syncPatternStepsFromNative(currentPattern)
                 stepReadout.text = "STEP -- / 16"
             }
+            updatePerformanceDisplay()
             uiHandler.postDelayed(this, 50)
         }
     }
@@ -1626,28 +2491,138 @@ class MainActivity : Activity() {
         }
     }
 
+    private val noteNames = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    private val scaleNames = arrayOf("MAJOR", "NAT MIN", "HARM MIN", "MAJ PENT", "MIN PENT", "BLUES")
+    private val scaleIntervals = arrayOf(
+        intArrayOf(0, 2, 4, 5, 7, 9, 11), intArrayOf(0, 2, 3, 5, 7, 8, 10),
+        intArrayOf(0, 2, 3, 5, 7, 8, 11), intArrayOf(0, 2, 4, 7, 9),
+        intArrayOf(0, 3, 5, 7, 10), intArrayOf(0, 3, 5, 6, 7, 10),
+        intArrayOf(0, 2, 3, 5, 7, 9, 10)
+    )
+    private fun scaledPitchForNote(pad: Int, noteIndex: Int): Float {
+        val scale = scaleIntervals[melodicScale[pad].coerceIn(0, scaleIntervals.lastIndex)]
+        return (melodicRoot[pad] + (melodicOctave[pad] - 4) * 12 + scale[noteIndex % scale.size] + (noteIndex / scale.size) * 12 + padPitchSemitones[pad]).coerceIn(-72f, 72f)
+    }
+    private fun noteLabel(pad: Int, noteIndex: Int): String {
+        val scale = scaleIntervals[melodicScale[pad].coerceIn(0, scaleIntervals.lastIndex)]
+        val semitones = melodicRoot[pad] + (melodicOctave[pad] - 4) * 12 + scale[noteIndex % scale.size] + (noteIndex / scale.size) * 12
+        val midi = 60 + semitones
+        return noteNames[((midi % 12) + 12) % 12] + (midi / 12 - 1).toString()
+    }
+    private fun assignedMelodicPitch(pad: Int): Float = if (melodicScaledMode[pad]) {
+        scaledPitchForNote(pad, melodicPadNoteIndex[pad].coerceIn(0, 15))
+    } else (melodicPadNoteIndex[pad].coerceIn(0, 48) - 24).toFloat() + padPitchSemitones[pad]
+
+    private fun assignedMelodicLabel(pad: Int): String = if (melodicScaledMode[pad]) {
+        noteLabel(pad, melodicPadNoteIndex[pad].coerceIn(0, 15))
+    } else {
+        val midi = 60 + melodicPadNoteIndex[pad].coerceIn(0, 48) - 24
+        noteNames[((midi % 12) + 12) % 12] + (midi / 12 - 1).toString()
+    }
+
+    private fun showMelodicPadNotePicker(pad: Int) {
+        if (pad !in 0..7) return
+        selectedPad = pad
+        val scaled = melodicScaledMode[pad]
+        val labels = if (scaled) Array(16) { noteLabel(pad, it) } else Array(49) { offset ->
+            val midi = 60 + offset - 24
+            noteNames[((midi % 12) + 12) % 12] + (midi / 12 - 1).toString()
+        }
+        val picker = android.widget.NumberPicker(this).apply {
+            minValue = 0; maxValue = labels.lastIndex; displayedValues = labels
+            value = melodicPadNoteIndex[pad].coerceIn(0, labels.lastIndex)
+            wrapSelectorWheel = false
+        }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(4)) }
+        content.addView(TextView(this).apply {
+            text = if (scaled) "NOTE IN SCALE" else "CHROMATIC NOTE"
+            setTextColor(Color.LTGRAY); textSize = 11f
+        })
+        content.addView(picker)
+        AlertDialog.Builder(this).setTitle("PAD " + (pad + 1) + " • ASSIGN NOTE").setView(content)
+            .setNegativeButton("CANCEL", null)
+            .setPositiveButton("SET NOTE") { _, _ ->
+                melodicPadNoteIndex[pad] = picker.value
+                selectedPad = pad
+                refreshPadVisuals(); refreshToneControls(); scheduleProjectAutosave()
+                sampleStatus.text = "PAD " + (pad + 1) + " ASSIGNED • " + assignedMelodicLabel(pad)
+            }.show()
+    }
+
+    private fun showMelodicSetupDialog() {
+        val pad = selectedPad.coerceIn(0, 7)
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), dp(4)) }
+        val enabled = CheckBox(this).apply { text = "SCALED NOTE MODE"; isChecked = melodicScaledMode[pad] }
+        fun picker(maximum: Int, current: Int, labels: Array<String>) = android.widget.NumberPicker(this).apply { minValue = 0; maxValue = maximum; displayedValues = labels; value = current; wrapSelectorWheel = false }
+        val rootPicker = picker(11, melodicRoot[pad], noteNames)
+        val scalePicker = picker(5, melodicScale[pad].coerceIn(0, 5), scaleNames)
+        val octavePicker = picker(4, melodicOctave[pad] - 2, arrayOf("2", "3", "4", "5", "6"))
+        content.addView(enabled)
+        content.addView(TextView(this).apply { text = "ROOT NOTE"; setTextColor(Color.LTGRAY) }); content.addView(rootPicker)
+        content.addView(TextView(this).apply { text = "SCALE"; setTextColor(Color.LTGRAY) }); content.addView(scalePicker)
+        content.addView(TextView(this).apply { text = "OCTAVE"; setTextColor(Color.LTGRAY) }); content.addView(octavePicker)
+        AlertDialog.Builder(this).setTitle("MELODIC NOTE SETUP").setView(content).setNegativeButton("CANCEL", null)
+            .setPositiveButton("APPLY") { _, _ ->
+                val previousNotes = if (melodicScaledMode[pad] && enabled.isChecked) FloatArray(16) { scaledPitchForNote(pad, it) } else null
+                val modeChanged = melodicScaledMode[pad] != enabled.isChecked
+                melodicScaledMode[pad] = enabled.isChecked; melodicRoot[pad] = rootPicker.value
+                melodicScale[pad] = scalePicker.value; melodicOctave[pad] = octavePicker.value + 2
+                if (modeChanged) melodicPadNoteIndex[pad] = if (enabled.isChecked) 0 else 24
+                if (previousNotes != null) for (pattern in 0 until 16) for (step in 0 until 16) {
+                    val lock = stepParameterLocks[pattern][pad][step]
+                    if ((lock.mask and 1) != 0) {
+                        val noteIndex = previousNotes.indices.minByOrNull { kotlin.math.abs(previousNotes[it] - lock.pitch) } ?: 0
+                        val updated = lock.copy(pitch = scaledPitchForNote(pad, noteIndex))
+                        stepParameterLocks[pattern][pad][step] = updated
+                        nativeSetStepParameterLock(pattern, pad, step, updated.mask, updated.pitch, updated.volume, updated.cutoff, updated.resonance, updated.trimStart, updated.trimLength)
+                    }
+                }
+                selectedNoteIndex = 0; refreshToneControls(); refreshPadVisuals(); scheduleProjectAutosave()
+            }.show()
+    }
+    private fun showMelodicStepPicker() {
+        val choices = Array(16) { "STEP " + (it + 1) }
+        AlertDialog.Builder(this).setTitle("CHOOSE STEP").setSingleChoiceItems(choices, selectedEditStep) { dialog, which ->
+            selectedEditStep = which; stepReadout.text = "EDIT " + String.format(Locale.US, "%02d", which + 1) + " / 16"
+            refreshPadVisuals(); dialog.dismiss()
+        }.setNegativeButton("CANCEL", null).show()
+    }
+
     private fun refreshPadVisuals() {
         for (index in 0 until 16) {
             padButtons[index]?.apply {
                 if (sliceMode) {
                     text = "SL " + (index + 1).toString().padStart(2, '0')
-                    setBackgroundColor(if (index == lastTriggeredSlice) Color.rgb(105, 125, 140) else Color.rgb(48, 48, 48))
+                    background = instrumentSurface(if (index == lastTriggeredSlice) instrumentAmber else buttonBackground)
+                } else if (selectedPad < 8 && melodicScaledMode[selectedPad] && melodicKeyboardMode && armedControl == null) {
+                    text = noteLabel(selectedPad, index)
+                    val lock = stepParameterLocks[currentPattern][selectedPad][selectedEditStep]
+                    val isSelectedNote = (lock.mask and 1) != 0 && kotlin.math.abs(lock.pitch - scaledPitchForNote(selectedPad, index)) < 0.01f
+                    background = instrumentSurface(when {
+                        sequencerEditMode && isSelectedNote -> instrumentAmber
+                        selectedNoteIndex == index -> instrumentTeal
+                        else -> buttonBackground
+                    })
                 } else if (sequencerEditMode && !sequencerPlaying) {
                     val hasLock = stepParameterLocks[currentPattern][selectedPad][index].mask != 0
-                    text = (index + 1).toString().padStart(2, '0') + if (hasLock) " *" else ""
+                    text = (index + 1).toString().padStart(2, '0') + if (hasLock) "  *" else ""
                     val isActiveStep = patternSteps[currentPattern][selectedPad][index]
                     val isPlayhead = sequencerPlaying && nativeGetCurrentStep() == index
-                    setBackgroundColor(
-                        when {
-                            isPlayhead && isActiveStep -> Color.rgb(210, 210, 210)
-                            isPlayhead -> Color.rgb(95, 125, 145)
-                            isActiveStep -> Color.rgb(115, 115, 115)
-                            else -> Color.rgb(48, 48, 48)
-                        }
-                    )
+                    val stepColor = when {
+                        isPlayhead && isActiveStep -> instrumentAmber
+                        isPlayhead -> instrumentTeal
+                        isActiveStep -> Color.rgb(91, 105, 91)
+                        else -> buttonBackground
+                    }
+                    background = instrumentSurface(stepColor)
                 } else {
-                    text = (index + 1).toString().padStart(2, '0') + if (index < 8) " M" else " D"
-                    setBackgroundColor(if (index == selectedPad) Color.rgb(82, 82, 82) else Color.rgb(48, 48, 48))
+                    text = (index + 1).toString().padStart(2, '0') + "\n" + if (index < 8) "MEL" else "DRM"
+                    val padColor = when {
+                        index == selectedPad -> instrumentAmber
+                        index < 8 -> Color.rgb(30, 48, 49)
+                        else -> Color.rgb(35, 43, 49)
+                    }
+                    background = instrumentSurface(padColor)
                 }
             }
         }
@@ -1656,9 +2631,16 @@ class MainActivity : Activity() {
     private fun refreshToneControls() {
         val modeName = when { filterMode -> "FILTER"; trimMode -> "TRIM"; else -> "TONE" }
         toneTitle.text = "$modeName  /  SOUND ${String.format(Locale.US, "%02d", selectedPad + 1)}"
-        toneModeButton.setBackgroundColor(if (!filterMode && !trimMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
-        filterModeButton.setBackgroundColor(if (filterMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
-        trimModeButton.setBackgroundColor(if (trimMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
+        if (::melodicSetupButton.isInitialized) {
+            melodicSetupButton.isEnabled = selectedPad < 8
+            melodicSetupButton.alpha = if (selectedPad < 8) 1f else 0.35f
+            melodicSetupButton.text = if (selectedPad < 8 && melodicScaledMode[selectedPad])
+                "SCALED / " + (if (melodicKeyboardMode) "16-KEY" else "PAD NOTES") + " • " + noteNames[melodicRoot[selectedPad]] + " " + scaleNames[melodicScale[selectedPad]]
+            else "CHROMATIC / NOTE SETUP"
+        }
+        setInstrumentButton(toneModeButton, !filterMode && !trimMode)
+        setInstrumentButton(filterModeButton, filterMode, instrumentTeal)
+        setInstrumentButton(trimModeButton, trimMode, instrumentAmber)
         if (filterMode) {
             pitchSlider.max = 1000
             volumeSlider.max = 950
@@ -1704,22 +2686,18 @@ class MainActivity : Activity() {
     }
 
     private fun refreshControlState() {
-        soundControlButton.setBackgroundColor(
-            if (armedControl == "SOUND") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48)
-        )
-        recordControlButton.setBackgroundColor(
-            if (armedControl == "RECORD") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48)
-        )
-        fxControlButton.setBackgroundColor(if (armedControl == "FX") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        setInstrumentButton(soundControlButton, armedControl == "SOUND", instrumentTeal)
+        setInstrumentButton(recordControlButton, armedControl == "RECORD", instrumentAmber)
+        setInstrumentButton(fxControlButton, armedControl == "FX", instrumentAmber)
         sliceControlButton.text = if (sliceMode) "EXIT SLICE" else "SLICE"
-        sliceControlButton.setBackgroundColor(if (sliceMode) Color.rgb(105, 105, 105) else Color.rgb(48, 48, 48))
+        setInstrumentButton(sliceControlButton, sliceMode, instrumentTeal)
         sliceControlButton.isEnabled = sliceMode || selectedPad >= 8
         sliceControlButton.alpha = if (sliceControlButton.isEnabled) 1f else 0.45f
-        patternControlButton.setBackgroundColor(if (armedControl == "PATTERN") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
-        copyControlButton.setBackgroundColor(if (armedControl == "COPY_PATTERN") Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
-        writeControlButton.setBackgroundColor(if (sequencerEditMode) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        setInstrumentButton(patternControlButton, armedControl == "PATTERN", instrumentTeal)
+        setInstrumentButton(copyControlButton, armedControl == "COPY_PATTERN", instrumentTeal)
+        setInstrumentButton(writeControlButton, sequencerEditMode, instrumentAmber)
         playControlButton.text = if (sequencerPlaying) "STOP" else "PLAY"
-        playControlButton.setBackgroundColor(if (sequencerPlaying) Color.rgb(115, 115, 115) else Color.rgb(48, 48, 48))
+        setInstrumentButton(playControlButton, sequencerPlaying, instrumentAmber)
         if (armedControl == "FX") sampleStatus.text = "FX SELECT: TAP A NUMBERED PAD"
         if (armedControl == "SOUND") sampleStatus.text = "SOUND SELECT: TAP A PAD"
         if (armedControl == "RECORD") sampleStatus.text = "RECORD: TAP A PAD TO SAMPLE"
